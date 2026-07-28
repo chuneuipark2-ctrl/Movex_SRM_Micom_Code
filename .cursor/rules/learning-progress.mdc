@@ -1,0 +1,28 @@
+---
+description: SRM 학습 진도 축적 — 새 채팅에서도 현재 Phase/완료 항목을 읽고 이어간다.
+alwaysApply: true
+---
+
+# 학습 진도 메모리
+
+스터디·선생님모드·커리큘럼 관련 질문 시 **반드시** `_study/LEARNING_LOG.md` 를 읽고 답한다.
+
+## 에이전트 의무
+
+- 학습 Step을 **완료**로 확인하면 → `_study/LEARNING_LOG.md` 의 진도·완료 목록·다음 할 일을 **즉시 갱신**한다.
+- 로그·관련 스터디 md를 갱신한 뒤에는 **반드시 바탕화면 백업에 덮어쓴다**:
+  - 원본: 프로젝트 `_study/LEARNING_LOG.md` (및 `_study/` 내 md)
+  - 사본 폴더: 바탕화면 `srm_study_backup\`  
+    (`[Environment]::GetFolderPath('Desktop')\srm_study_backup` 및 `%USERPROFILE%\Desktop\srm_study_backup` 둘 다 동기화)
+  - 복사 대상: `LEARNING_LOG.md`, `learning-progress.md`, `teacher-mode-study.md` (rules의 `.mdc`는 사본에서 `.md`로 저장·덮어쓰기)
+- 새 채팅/재시작 후에도 사용자에게 진도를 물어보기 전에 **로그를 먼저** 본다.
+- 펌웨어(`Core/**`)는 로그·실습 때문에 **수정하지 않는다**. 기록은 `_study/` + 위 백업만.
+- 실습 코드 안내 시: **사용자 베이스 고정 + 아래에 쌓기** (선생님식 전면 재작성 금지). **해당 Step까지 완성본 전체**.
+- 실습 파일명: **Lecture 금지** → `L0` / `L1` / `L_MAP` / `L2` … 레이어명.
+
+## 현재 한 줄 요약 (로그와 동기화 유지)
+
+- 완료: ①문법, **L0**, **L1**, **L_MAP**, **L2 Step1~4** (포크 시나리오A 줄기)
+- 미완: **L2 Step5** 실기 검색 확인 → 그다음 Trav/Lift 패턴 또는 L3
+- 다음: 세션 재개 시 **L2 Step5 확인** (`L2 Step 5 완료` 신호)
+- 방식: 선생님모드 · **사용자코드 아래 적층(영구)** · 빌드제외 · 원본 불변

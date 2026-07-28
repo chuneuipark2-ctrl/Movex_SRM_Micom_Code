@@ -1600,27 +1600,47 @@ INT08U Get_Inverter_Fault_State(INT08U nInv)
 	{
 		if (nInv == INV_TRAVEL)
 		{
+			/*
 			if (m_SRM_PI_Type_2.Travel.StatusWord.B.Fault \
 				|| m_SRM_PI_Type_2.Travel.StatusWord.B.Warning)
+			{
+				nFlag = 1;
+			}
+			*/
+			if (m_SRM_PI_Type_2.Travel.StatusWord.B.Fault)
 			{
 				nFlag = 1;
 			}
 		}
 		else if (nInv == INV_HOIST)
 		{
+			/*
 			if (m_SRM_PI_Type_2.Hoist.StatusWord.B.Fault \
 				|| m_SRM_PI_Type_2.Hoist.StatusWord.B.Warning)
+			{
+				nFlag = 1;
+			}
+			*/
+			if (m_SRM_PI_Type_2.Hoist.StatusWord.B.Fault)
 			{
 				nFlag = 1;
 			}
 		}
 		else if (nInv == INV_FORK_1)
 		{
+			/*
 			if (m_SRM_PI_Type_2.Fork.StatusWord.B.Fault \
 				|| m_SRM_PI_Type_2.Fork.StatusWord.B.Warning)
 			{
 				nFlag = 1;
 			}
+			*/
+			if (m_SRM_PI_Type_2.Fork.StatusWord.B.Fault)
+			{
+				nFlag = 1;
+			}
+
+
 		}
 	}
 	else if (m_ExtSEnv.Machine.mType.Inverter_Vendor == INV_VENDOR_SEW_VER2_SYNC_TRAVEL)
@@ -3223,10 +3243,10 @@ INT08U Motor_Manual_Fork1(INT08U nAct, INT08U VelType)
 
 INT08U Motor_Manual_Fork1(INT08U nAct, INT08U VelType)
 {
-	UnitVelocitySTR nVelocity;
+	UnitVelocitySTR nVelocity;//User_Define.h에 정의된 구조체
 
-	ControlWord_A_t			nControlWord;
-	MOVKIT_POS_Control_t	nControlWord_1;
+	ControlWord_A_t			nControlWord; //union: 모든메모리 공유
+	MOVKIT_POS_Control_t	nControlWord_1;//위치 컨트롤
 
 #if DEBUG_FORK_MAN_CTR
 	Set_TestStatus(DEBUG_STR_39, nAct);
@@ -3245,7 +3265,7 @@ INT08U Motor_Manual_Fork1(INT08U nAct, INT08U VelType)
 		// DI01 : FK_JOG
 		// DI02 : FK_JOG_R
 		// DI03 : FK_JOG_L
-		// 
+		// DIO4 : FK_RESET
 		// - 정상 대기 상태
 		// Off - DI01 : activation
 		// Off - DI02 : positive direction of rotation
@@ -3611,15 +3631,24 @@ INT08U Auto_Position_Control_Fork(INT32S position, INT08U VelType)
 	static INT08U s_PreVelType = 0;
 
 	UnitVelocitySTR nCmdVelocity;
+	/*
+	 * SPD
+	 * ACC
+	 * DEC
+	 * JERK
+	 * */
 
-	ControlWord_A_t nControlWord;
+	ControlWord_A_t nControlWord; //구형 sew용 제어워드 16bit
 
-	MOVKIT_POS_Control_t nControlWord_1;
+	MOVKIT_POS_Control_t nControlWord_1;//구형 sew가 아닌 모든타입
+/*
+ *
+ */
 
-	nControlWord.W = 0;
-	nControlWord_1.W = 0;
+	nControlWord.W = 0; // 제어워드를 0으로 초기화
+	nControlWord_1.W = 0; // 제어워드를 0으로초기화
 
-	memset((INT08U*)&nCmdVelocity, 0, sizeof(UnitVelocitySTR));
+	memset((INT08U*)&nCmdVelocity, 0, sizeof(UnitVelocitySTR)); // 구조체 0으로 초기화
 
 	if ((m_SRM_Inverter_Error) || (Get_Inverter_Fault_State(INV_FORK_1))) return M_CTR_ERROR_FALUT;
 
@@ -41578,13 +41607,14 @@ void Fork_Auto_Position_Control(INT08U nMode, INT32S nTarget_Depth, SRM_WorkData
 
 	//static INT08U s_Fork_Profile_mode = 0;
 
+   //인포지션 체크를 하는거면 VEXI에 저장된 데이터를 쓰고 인포지션 체크를 안하면 하드코딩 데이터를 쓴다.
 	if (Check_Available_Fork_InPostion_Tolerance())
 	{
 		nDef_Fork_InPos_Offset = m_ExtSEnv2.ForkDrive.InPos_Tolerance;
 	}
 	else
 	{
-		nDef_Fork_InPos_Offset = DEF_FORK_IN_POS_OFFSET;
+		nDef_Fork_InPos_Offset = DEF_FORK_IN_POS_OFFSET; //5mm
 	}
 
 	if (m_ExtSEnv2.ForkDrive.ManualDrive.Torque_Alarm)
@@ -41598,7 +41628,7 @@ void Fork_Auto_Position_Control(INT08U nMode, INT32S nTarget_Depth, SRM_WorkData
 
 	if (Check_SRM_Error_State())
 	{
-		if (m_Fork_Sub_Run_Step)
+		if (m_Fork_Sub_Run_Step)//포크가 SRM이 에러가 난상황에서 STAND BY 상태가 아닐떄니까, SRM이 에러가 낫는데 포크가 뭔가를 하고있으면 에렂어지 스텝으로 보낸다)
 		{
 			// FORK 동작 정지
 			m_Fork_Sub_Run_Step = AUTO_POS_CTR_FORK_ERROR_STOP;
@@ -41606,6 +41636,7 @@ void Fork_Auto_Position_Control(INT08U nMode, INT32S nTarget_Depth, SRM_WorkData
 	}
 
 	//if (m_pgmEnv.EmergencyStopFlag || m_pgmEnv.NormalStopFlag)
+    //m_pgmEnv는 MCU가 임시로 올리고 내리는 ram에 저장되는 데이터이다.
 	if (m_pgmEnv.EmergencyStopFlag)
 	{
 		m_pgmEnv.EmergencyStopFlag = 0;
@@ -41620,17 +41651,18 @@ void Fork_Auto_Position_Control(INT08U nMode, INT32S nTarget_Depth, SRM_WorkData
 
 	switch (m_Fork_Sub_Run_Step)
 	{
-	case AUTO_POS_CTR_FORK_STAND_BY:
+	case AUTO_POS_CTR_FORK_STAND_BY://스탠바이 모드일떄
 		s_MaxTorgue = 0;
 
 		//m_St.Inv_St[nInvertor].Target_Pos = nTarget_Depth;
 
-		s_Target_Lower = nTarget_Depth - nDef_Fork_InPos_Offset;
-		s_Target_Upper = nTarget_Depth + nDef_Fork_InPos_Offset;
+		s_Target_Lower = nTarget_Depth - nDef_Fork_InPos_Offset; //하한값 -> 타겟깊이 - 인포지션 오프셋
+		s_Target_Upper = nTarget_Depth + nDef_Fork_InPos_Offset; //상한값 -> 타겟깊이 + 인포지션 오프셋
 
 		// 		Set_TestStatus(DEBUG_STR_55, nMode);
 		// 		Set_TestStatus(DEBUG_STR_56, nTarget_Depth);
 
+		//센터로 올떄의 로직
 		if ((nMode == FORK_MOVE_FEL_TO_CENTER_NO_LOAD) \
 			|| (nMode == FORK_MOVE_FER_TO_CENTER_NO_LOAD) \
 			|| (nMode == FORK_MOVE_FML_TO_CENTER_NO_LOAD) \
@@ -41643,12 +41675,17 @@ void Fork_Auto_Position_Control(INT08U nMode, INT32S nTarget_Depth, SRM_WorkData
 			|| (nMode == FORK_MOVE_FMR_TO_CENTER_LOAD) \
 			|| (nMode == FORK_MOVE_FHL_TO_CENTER_LOAD) \
 			|| (nMode == FORK_MOVE_FHR_TO_CENTER_LOAD))
+
+
+
 		{
 			s_Delay_Time = Read_DelayTime(pWorkData->ForkAct, DELAY_AFTER_FORK_CENTER);
 
-			if (Check_Fork_CenterSensor())
+			if (Check_Fork_CenterSensor())//FCL이든 FCR이든 VEXI에서 설정된 데이터에 의해 실제센서를 보고 센터가 맞춰진 상황
 			{
 				//포크 중심 이동전 포크중심센서 감지 확인
+
+				//FCL과 FCR을 다본다고 설정해놧는데 실제로 FCL만들어오면 에러 FCR만 들어와도 에러
 				if ((Get_DI_UseFlag(IN_FCL1)) && (Get_DI_UseFlag(IN_FCR1)))
 				{
 					if (Get_DI_State(IN_FCL1))
@@ -41661,6 +41698,7 @@ void Fork_Auto_Position_Control(INT08U nMode, INT32S nTarget_Depth, SRM_WorkData
 						save_error_code(ERROR1_FORK_SENSOR, 28, 0);
 					}
 				}
+				//FCL은보고 FCR은 안본다고 처리된 경우
 				else if ((Get_DI_UseFlag(IN_FCL1) == 1) && (Get_DI_UseFlag(IN_FCR1) == 0))
 				{
 					if (Get_DI_State(IN_FCL1))
@@ -41668,6 +41706,7 @@ void Fork_Auto_Position_Control(INT08U nMode, INT32S nTarget_Depth, SRM_WorkData
 						save_error_code(ERROR1_FORK_SENSOR, 27, 1);
 					}
 				}
+				//FCR은 보고 FCL은 안보는경우
 				else if ((Get_DI_UseFlag(IN_FCL1) == 0) && (Get_DI_UseFlag(IN_FCR1) == 1))
 				{
 					if (Get_DI_State(IN_FCR1))
@@ -41683,6 +41722,7 @@ void Fork_Auto_Position_Control(INT08U nMode, INT32S nTarget_Depth, SRM_WorkData
 		else
 		{
 			s_Delay_Time = Read_DelayTime(pWorkData->ForkAct, DELAY_AFTER_FORK_OUT);
+		// 포크진출 타이머값이후에 포크시작
 		}
 
 
@@ -41694,25 +41734,27 @@ void Fork_Auto_Position_Control(INT08U nMode, INT32S nTarget_Depth, SRM_WorkData
 
 		if ((m_St.Inv_St[nInvertor].Current_Pos <= s_Target_Upper)
 			&& (m_St.Inv_St[nInvertor].Current_Pos >= s_Target_Lower))
+			//현재위치값과 목표 상한 하한위치값을 비교해서 완료처리
 		{
 			m_Fork_Sub_Run_Step = AUTO_POS_CTR_FORK_COMPLETE;
 		}
 		else
 		{
+			//현재위치가 목적위치에 도달하지 못했을경우
 			//clearGraph();
-			s_RunTimer = m_pgmEnv.timer1ms;
-			m_Fork_Sub_Run_Step = AUTO_POS_CTR_FORK_START;
+			s_RunTimer = m_pgmEnv.timer1ms; //작동시간 타이머를 변수에 넣는다
+			m_Fork_Sub_Run_Step = AUTO_POS_CTR_FORK_START; //런스탭 상태변경
 		}
 		break;
 
 	case AUTO_POS_CTR_FORK_START:
-		if (getCalcTimer1ms(s_RunTimer) > 10)
+		if (getCalcTimer1ms(s_RunTimer) > 10) //0.1초 뒤
 		{
 			// Release Fork Brake
-			Motor_Brake_Release(nInvertor);
+			Motor_Brake_Release(nInvertor); //포크브레이크 개방
 
-			s_RunTimer = m_pgmEnv.timer1ms;
-			m_Fork_Sub_Run_Step = AUTO_POS_CTR_FORK_RELEASE_BRAKE;
+			s_RunTimer = m_pgmEnv.timer1ms;//시작시간
+			m_Fork_Sub_Run_Step = AUTO_POS_CTR_FORK_RELEASE_BRAKE;//스탭을 브레이크 개방으로 넣음
 		}
 		break;
 
@@ -41723,30 +41765,32 @@ void Fork_Auto_Position_Control(INT08U nMode, INT32S nTarget_Depth, SRM_WorkData
 			save_error_code(ERROR1_FORK_TIMEOUT, 3, m_pgmEnv.SRM_RunMode);
 			m_Fork_Sub_Run_Step = AUTO_POS_CTR_FORK_ERROR_STOP;
 		}
-		else
+		else //3초가 안지났으면 아래로직을 타겟다. 0.1초 이후의 로직이지
 		{
 			if (getCalcTimer1ms(s_RunTimer) > 10)
 			{
-				if (Get_Motor_Brake_Release(nInvertor))
+				if (Get_Motor_Brake_Release(nInvertor))//인버터 브레이크 개방시그널을 받아서
 				{
-					m_Fork_Sub_Run_Step = AUTO_POS_CTR_FORK_MOVE_1;
+					m_Fork_Sub_Run_Step = AUTO_POS_CTR_FORK_MOVE_1;//개방이 되면 포크 이동 1번단계로 스탭을바꾼다.
 				}
 			}
 		}
 		break;
 
-	case AUTO_POS_CTR_FORK_MOVE_1:
+	case AUTO_POS_CTR_FORK_MOVE_1: // Stand by -> Start -> Release Break -> Move_1(PDO 지령단계) -> Move2(포크 움직이는 동안 상태감시 단계) -> Complete
+		//무부하일떄 AUTO_HIGH를 넣는다
 		if ((nMode >= FORK_MOVE_CENTER_TO_FEL_NO_LOAD) \
 			&& (nMode <= FORK_MOVE_FHR_TO_CENTER_NO_LOAD))
 		{
 			s_Velocy_Mode = FORK_VEL_AUTO_H;
 		}
+		//전부하일떄 AUTO_MIDDLE을 넣는다
 		else if ((nMode >= FORK_MOVE_CENTER_TO_FEL_LOAD) \
 			&& (nMode <= FORK_MOVE_FHR_TO_CENTER_LOAD))
 		{
 			s_Velocy_Mode = FORK_VEL_AUTO_M;
 		}
-		else
+		else// 그외에는 전부 AUTO MIDDLE
 		{
 			s_Velocy_Mode = FORK_VEL_AUTO_M;
 		}
@@ -41761,9 +41805,10 @@ void Fork_Auto_Position_Control(INT08U nMode, INT32S nTarget_Depth, SRM_WorkData
 
 		//clearGraph();
 
-
+       //포크 감속제어 플래그를 사용한다고 vexi에 설정한경우
 		if (m_ExtSEnv2.ForkDrive.ForkDecelCtr.UseFlag)
 		{
+			//
 			for (i = 0; i < FORK_MOVE_FHR_TO_CENTER_LOAD; i++)
 			{
 				if (i == nMode)
@@ -45689,7 +45734,7 @@ INT08U SRM_Move_Home_Cmd()
 }
 
 /**
-  * @brief
+  * @brief 보수위치이동 명령(오토티칭과 관련되어있음)
   * @param None
   * @retval None
   */
@@ -45725,8 +45770,9 @@ INT08U SRM_Move_Maintanence_Cmd()
 	}
 	else
 	{
-		if ((m_ExtSEnv2.LiftDrive.Maintenance_Pos >= m_ExtSEnv2.TravDrive.ManualDrive.StartPos) \
-			&& (m_ExtSEnv2.LiftDrive.Maintenance_Pos <= m_ExtSEnv2.TravDrive.ManualDrive.EndPos))
+		// 명령오류 수정
+		if ((m_ExtSEnv2.LiftDrive.Maintenance_Pos >= m_ExtSEnv2.LiftDrive.ManualDrive.StartPos) \
+			&& (m_ExtSEnv2.LiftDrive.Maintenance_Pos <= m_ExtSEnv2.LiftDrive.ManualDrive.EndPos))
 		{
 			nLiftHomePos = m_ExtSEnv2.LiftDrive.Maintenance_Pos;
 		}
@@ -45995,8 +46041,10 @@ INT08U SRM_Fork_Work_Cmd(WorkCmdSTR* pCmd) // SRM 포크작업 명령
 				{
 					if (pCmd->OrderCode == ORDER_CODE_RACK_CHG_DST)//지상반 명령이 렉목적지변경이 켜져있을때
 					{
-						if ((pCmd->Fork[POS_FORK_1].ToCell.Bay_ID == 0) \//셀베이 아이디
-							|| (pCmd->Fork[POS_FORK_1].ToCell.Level_ID == 0) \//셀레벨 아이디
+						//셀베이 아이디
+						//셀레벨 아이디
+						if ((pCmd->Fork[POS_FORK_1].ToCell.Bay_ID == 0) \
+							|| (pCmd->Fork[POS_FORK_1].ToCell.Level_ID == 0) \
 							|| (pCmd->Fork[POS_FORK_1].ToCell.Row_ID == 0))//셀로우 아이디가 하나라도 0이면
 						{
 							return COMMAND_ERROR_RACK_POSITION_BLANK;// 공백 애러 내고
