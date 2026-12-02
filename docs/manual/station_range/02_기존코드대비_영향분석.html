@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>02. 기존 코드 대비 영향 분석 (정위치 판정 · 동작 로직)</title>
+<link rel="stylesheet" href="style.css"></head><body>
+<div class="nav">
+  <a href="01_스테이션범위판정_원리와사용법.html">← 01. 원리와 사용법</a>
+  <span>02 / 02장</span>
+  <a href="index.html">목차 →</a>
+</div>
+
+<h1>02. 기존 코드 대비 영향 분석 (정위치 판정 · 동작 로직)</h1>
+<p class="meta">비교 기준: 작업 직전 스냅샷 커밋 <code>6433544</code> (<code>SRM_MICOM_-</code> 저장소 <code>main</code>) · 작성일: 2026-12-02 · 검증: 컴파일/링크까지 (실기·시뮬레이션 동작은 미검증)</p>
+
+<div class="note"><b>결론</b><br>
+① 점유 값을 <b>하나도 입력하지 않으면</b> 기존과 같은 결과가 나옵니다(판정 함수가 항상 0을 돌려줌).<br>
+② 입력하면 <b>"점유 칸이 금지칸처럼 취급"</b>되는 3곳(포크 진출 인터락 · 수동 포크 이동 정지 · 지령 수락)만 달라집니다.<br>
+③ <b>정위치 판정(<code>Bay_No / Level_No / St_No</code> 산출, 정위치 비트 <code>Check_Travel_Hoist_Position_State</code>)은 수정하지 않았습니다.</b> 이 부분의 결과값은 기존과 완전히 같습니다.<br>
+④ <b>모든 베이·레벨·스테이션을 하나의 오름차순 배열로 섞어 처리하는 <code>RackSetting.c</code> 정렬 배열은 구현되어 있고 부팅/설정 수신 때마다 생성됩니다.</b> 다만 그 배열로 <code>PosFork1.Bay_No / Level_No / St_No</code>를 만드는 단계(기존 <code>Site_N</code> 함수 교체)는 아직 연결하지 않았습니다(5-1, 6장).</div>
+
+<h2>1. 이번에 바뀐 코드 전수</h2>
+<table>
+<tr><th style="width:21%">파일</th><th style="width:15%">줄</th><th>변경 내용</th><th style="width:24%">입력 전(기본) 기존 영향</th></tr>
+<tr><td><code>dev_SRM.c</code></td><td>51270~51280</td><td><code>Check_Prohibit_Rack()</code> 끝에서 <code>RackSetting_IsStationCellRow()</code> 추가 호출 (<code>Result = 11</code>)</td><td>없음 (판정이 항상 0)</td></tr>
+<tr><td><code>dev_SRM.c</code></td><td>51288 · 51360 · 51439</td><td>세 래퍼의 조기 반환 조건에 <code>&amp;&amp; !RackSetting_HasStationBlock()</code> 추가</td><td>없음 (<code>HasStationBlock()</code> = 0이면 기존과 같은 줄)</td></tr>
+<tr><td><code>com_tml.c</code></td><td>713~721</td><td><code>rxFuncControlReq()</code> : switch 앞 <code>RackSetting_FuncCtrl()</code> 호출, 처리했으면 <code>Index = 0</code></td><td>없음 (Index 4의 1001~1050/1100을 쓰지 않으면 즉시 0 반환)</td></tr>
+<tr><td><code>com_tml.c</code></td><td>3495 · 3858 · 4116 · 4189 · 4368</td><td>설정 수신 후 <code>RackSetting_InitFull()</code> 호출</td><td>복사본·정렬 배열 갱신만 (5-5 참고)</td></tr>
+<tr><td><code>main.c</code></td><td>398</td><td>부팅 시 <code>RackSetting_InitFull()</code></td><td>복사본·정렬 배열 생성만</td></tr>
+<tr><td><code>dev_SRM.h</code></td><td>78~81</td><td>함수 선언 4개</td><td>없음</td></tr>
+<tr><td><code>RackSetting.c</code></td><td>545~975</td><td>점유 범위 입력/저장/판정 본체 (신규 + 기존 4줄 수정). 점유 값 CRC 오류 시 에러 코드 저장 포함</td><td>이전에는 아무도 호출하지 않던 파일 → 이제 호출됨</td></tr>
+</table>
+
+<h2>2. 달라지지 않는 것 (코드 근거)</h2>
+<ul>
+<li><b>번호 산출</b>: <code>Check_Trav_Lift_Position_No_Site_N</code> 전부 무수정 → <code>m_St.PosFork1.{St_No, Bay_No, Level_No, Row_ID}</code> 값 동일.</li>
+<li><b>정위치 비트</b>: <code>Check_Travel_Hoist_Position_State</code> 무수정 → <code>Trav_Left/Right</code>, <code>LiftUp/Down_Left/Right</code> 판정 식과 히스테리시스 동일.</li>
+<li><b>눈금 배열</b>: <code>Create_Reference_Position()</code>의 <code>PosSeq</code> 생성/이진탐색 무수정.</li>
+<li><b>Vexi ↔ MCU 프로토콜</b>: 패킷 형식·명령 코드 무변경. Vexi 프로그램 수정 없음.</li>
+<li><b>플래시 기존 필드</b>: <code>InitProhibitCode / ProhibitRack / StationEnv / SpecialRack</code> 등과 각 CRC는 건드리지 않고, 쓰이지 않던 <code>Reserved</code>만 사용.</li>
+<li><b><code>RackSetting_Locate / StepBay / StepLevel</code></b>: 구현되어 있으나 아직 어디에서도 호출하지 않음 → 기존 Locate·수동 이동 로직(<code>Travel_Setup_Move_*</code>)과 무관.</li>
+</ul>
+
+<h2>3. 점유 값 입력 전/후 결과 비교</h2>
+<table>
+<tr><th style="width:36%">상황</th><th style="width:20%"><code>Check_Prohibit_Rack</code> 결과</th><th>설명</th></tr>
+<tr><td>점유 값 미입력(저장 안 함)</td><td>기존과 동일</td><td><code>SdimRange[].Valid = 0</code> → 항상 0</td></tr>
+<tr><td>입력함 · 칸이 점유 구간 <b>안</b> · 금지랙 아님</td><td><b>0 → 11 (새로 막힘)</b></td><td>포크 진출 불가, 수동 이동 정지, 지령 거절</td></tr>
+<tr><td>입력함 · 칸이 점유 구간 <b>밖</b></td><td>기존과 동일</td><td>베이 또는 레벨 중 하나라도 구간 밖이면 막지 않음</td></tr>
+<tr><td>Vexi 금지랙에 이미 걸린 칸</td><td>기존 값(1~10) 그대로</td><td><code>Result == 0</code>일 때만 점유 판정 실행 → 기존 값 덮어쓰지 않음</td></tr>
+<tr><td>스테이션 셀(<code>Station != 0</code>)</td><td>기존과 동일</td><td>점유 판정 제외</td></tr>
+<tr><td><code>Bay_ID == 0</code> 또는 <code>Level_ID == 0</code> 또는 <code>Row_ID == 0</code></td><td>기존과 동일</td><td>판단 불가 → 막지 않음 (스테이션 위에서 Bay/Level을 0으로 보고하는 사이트 포함)</td></tr>
+<tr><td>금지랙 0개 + 점유 값 있음</td><td>래퍼에서 <b>검사 진행</b></td><td>조기 반환 보강으로 지령 단계에서도 점유 칸 거절</td></tr>
+<tr><td>금지랙 0개 + 점유 값 없음</td><td>기존과 동일 (조기 반환)</td><td>동일 줄</td></tr>
+<tr><td>Vexi 설정 미완료 / 재생성 중(<code>Rack.Ready == 0</code>)</td><td>기존과 동일</td><td>막지 않는 쪽으로 폴백 → 5-5 참고</td></tr>
+<tr><td>플래시 점유 값 CRC 불일치</td><td>기존과 동일 + <b>에러 코드</b></td><td>점유 없음으로 시작하고 <code>save_error_code(ERROR1_MCU_PARAM_DATA, 6, 0)</code> 저장 — 기존 Station 설정 CRC 오류와 같은 코드. 이미 Fault 상태면 다시 걸지 않고, 처음 걸릴 때는 기존 규칙대로 자동 모드를 수동으로 내리고 Fault를 올림</td></tr>
+</table>
+
+<h2>4. 영향받는 호출 경로</h2>
+<table>
+<tr><th style="width:24%">경로</th><th style="width:18%">호출 위치</th><th>점유 칸일 때 달라지는 동작</th></tr>
+<tr><td><b>포크 진출 인터락</b> (자동/수동 공통 <code>Check_Fork_Out_Enable_State*</code>)</td><td><code>dev_SRM.c</code> 12186 ~ 14684 (직접 호출 18곳)</td><td><code>ForkOut_Left/Right_OK = 0</code>, <code>s_Impossible_Code = FOUT_IMPOSSIBLE_REASON_11</code>, <code>s_Result_Code = 20</code> (금지랙과 같은 사유 코드)</td></tr>
+<tr><td><b>수동 포크 이동</b></td><td><code>dev_SRM.c</code> 33458 · 33536 · 33612 · 33691</td><td><code>s_StopReason = 40</code> 후 정지 (금지랙과 같은 처리)</td></tr>
+<tr><td><b>작업(Order) 수락</b></td><td><code>Check_Order_Prohibit_Rack / _1</code> ← <code>com_tml.c</code> 2501 · 2560 · 2600 · 2631, <code>dev_SRM.c</code> 67157~67831</td><td>From/To 칸이 점유 칸이면 해당 비트 세트 → 지령 거절(금지랙과 동일)</td></tr>
+<tr><td><b>Task 수락</b></td><td><code>Check_Task_Prohibit_Rack</code> ← <code>com_tml.c</code> 2260</td><td><code>Task_FailReason = 5</code> (금지랙) — Loading/Unloading(<code>nTaskCmd != 0x01</code>)만 검사하는 기존 규칙 유지</td></tr>
+</table>
+<p>모든 호출처가 <code>if (Check_Prohibit_Rack(...))</code>처럼 <b>0이 아니면 금지</b>로만 쓰고, 반환값 <code>11</code>을 직접 비교하는 곳은 없습니다. 새로 늘어난 이유 코드는 없고 기존 금지랙 사유로 합쳐집니다.</p>
+
+<h2>5. 알아둘 점</h2>
+
+<h3>5-1. 번호 산출은 아직 기존 <code>Site_N</code>을 쓴다 (정렬 배열은 구현됨, 연결만 남음)</h3>
+<p><b>구현되어 있는 것</b>: <code>RackSetting_Build()</code>(<code>RackSetting.c</code> 170행)가 좌/우 쪽마다 <b>모든 베이 · 모든 레벨 · 모든 스테이션</b>을 하나의 오름차순 배열(<code>Alignment_Bay</code>, <code>Alignment_Level</code>)에 섞어 넣습니다. 각 원소에 <code>KIND</code>(베이/레벨/스테이션)와 <code>ID</code>(베이 번호/레벨 번호/스테이션 번호) 태그를 붙이기 때문에, 아래 두 배치를 <b>같은 코드 한 벌</b>로 처리합니다.</p>
+<div class="flow">① {스테이션1 → 베이1 → 베이2 → 베이3 → 끝베이}          스테이션이 랙장 바깥
+② {베이1 → 스테이션1(베이2 칸 점유) → 베이3 → 베이4 → 끝베이}  스테이션이 랙장 안
+
+배열 위치가 어떻든 베이 번호는 ID 태그에 들어 있어서 변하지 않음 (배열 인덱스로 번호를 계산하지 않음)</div>
+<p>점유 판정(<code>Is_Station_Blocked</code>)도 이 정렬 배열의 인덱스가 아니라 <b>베이/레벨 번호 → 좌표</b>(<code>Rack.Bay_Position[side][번호−1]</code>)로 구간과 비교하므로, 섞인 배열과 번호가 어긋날 일이 없습니다.</p>
+<p><b>아직 연결하지 않은 것</b>: <code>PosFork1.Bay_No / Level_No / St_No</code>를 <b>누가 계산하느냐</b>입니다. 지금은 기존 <code>Site_N</code> 함수가 계산하고, 포크 진출 인터락은 그 번호를 점유 판정에 넘깁니다. 이 번호를 <code>RackSetting_Locate()</code>(위 정렬 배열 기반)로 대체하는 작업이 아직 남아 있습니다(6장). 그 연결이 끝나기 전까지 인터락 쪽 번호의 정확도는 기존 금지랙 판정과 같습니다.</p>
+
+<h3>5-2. 스테이션 정위치에서 스테이션 자체가 막히지 않는가</h3>
+<p>포크 진출 인터락(<code>dev_SRM.c</code> 11816~12100행)은 먼저 <b>모든 스테이션의 정위치 창(<code>TravPos</code>±허용오차, <code>LiftPos</code>+상/하위치 오프셋)에 들어와 있는지</b>를 검사하고(<code>nCheckFlag != 0</code>이면 스테이션 분기로 끝냄), <b>어느 스테이션 창에도 없을 때만</b> <code>else // Rack</code> 분기에서 <code>Check_Prohibit_Rack</code>을 부릅니다. 따라서 스테이션 정위치에서는 점유 판정이 실행되지 않습니다. 점유 판정은 <b>"스테이션 몸체 구간 안이지만 스테이션 정위치 창 밖"</b>에서 랙 칸으로 포크를 내미는 것을 막는 용도입니다.</p>
+<div class="warn">이 구조는 좌측 포크 진출 구간(12000~12190행)에서 직접 확인했습니다. 같은 패턴의 나머지 호출처(13xxx, 14xxx 및 수동 33xxx)는 같은 구조로 복사되어 있다고 판단했지만 줄 단위로 전부 읽지는 않았습니다. 현장 시험 때 스테이션 정위치에서 포크 진출이 막히지 않는지 확인하세요(7장).</div>
+
+<h3>5-3. 스테이션 위에서 Bay/Level을 0으로 보고하는 사이트</h3>
+<p><code>Check_Travel_Hoist_Position_State</code>(14958~14989행)는 프로젝트번호가 한국타이어 TP2("E13398")가 아닌 모든 현장에서 <code>St_No &gt; 0</code>이면 <code>Row_ID = Bay_No = Level_No = 0</code>으로 만듭니다. 한국타이어 TP2 현장에서는 Group_ID가 PCR_GT_LOT1~4, PCR_MOLD일 때만 0으로 만들고, 그 외 그룹은 번호를 유지합니다. 점유 판정은 <code>bay == 0 || level == 0</code>이면 0을 돌려주므로 0 보고 사이트에서는 스테이션 위(정위치 근처)에서는 막지 않습니다(의도와 같음). 번호 유지 사이트는 5-2의 스테이션 분기가 우선합니다.</p>
+
+<h3>5-4. 점유 구간 기준 (설계 기준)</h3>
+<p>스테이션의 승강 브라켓은 정위치 <b>아래로만</b> 뻗어 있으므로, 높이는 <code>LiftPos</code>에서 <b>아래로</b> 입력한 길이만큼 판정 범위를 줍니다. 위쪽은 원래 필요 없지만, 상위치(기본 <code>+80mm</code>)만큼 여유를 임의로 잡았습니다(<code>SDIM_LIFT_UP_MM</code>, 필요하면 한 줄로 조정). 완전히 정확한 물리 치수는 아니지만 판정 기준으로 쓰기에 부정확하지 않은 값입니다.</p>
+
+<h3>5-5. 갱신 중 일시적으로 막지 않는 구간</h3>
+<p><code>RackSetting_InitFull()</code>은 시작할 때 <code>Rack.Ready = 0</code>으로 두고 복사본을 다시 만든 뒤 1로 되돌립니다. 그 사이(소량의 연산 시간, 측정은 하지 않음)에 판정이 호출되면 "막지 않음"으로 폴백합니다. 이 호출은 <b>Vexi 설정을 내려보내는 중(Setup 모드)</b>에만 발생하므로 자동운전 중에는 해당이 없습니다. 통신 수신 처리는 UART DMA 콜백에서 시작되는 구조이고, 기존 <code>Set_Station_Config</code> 등의 플래시 쓰기와 같은 경로입니다.</p>
+
+<h3>5-6. 그 밖의 참고</h3>
+<ul>
+<li><b>공칭 좌표</b>: 칸 위치는 <code>CellConfig_Left/Right</code>의 공칭 <code>BayPos/LvPos</code>입니다. 정위치 비트가 쓰는 2D <code>CellOffset</code> 보정값(mm 단위 소량)은 더하지 않으므로, 입력 가로·높이를 칸 위치 사이 중간쯤으로 잡으면 경계 오차 영향이 없습니다.</li>
+<li><b>행 단위 구분 없음</b>: 점유 칸은 좌 또는 우 쪽의 모든 행을 막습니다(안전 쪽). 행별 정밀도가 필요하면 별도 설계가 필요합니다.</li>
+<li><b>시뮬레이션 빌드</b>: 현재 <code>DEBUG_INVERTER_SIMULATION = 1</code>이고 훅은 switch 앞(두 빌드 공통)에 있어서, 시뮬레이션 빌드에서도 Setup 모드 + 4번 칸 1001~1050이면 점유 입력으로 소비됩니다(기존에는 <code>Move_PosFlag</code>를 설정하던 값). 그 외 값은 기존대로입니다.</li>
+<li><b>크기</b>(임시 링크 비교): <code>.text</code> 707,623 → 711,015 바이트(+3,392), <code>.bss</code> 359,112 → 373,080 바이트(+13,968). 링크 성공, RAM/Flash 초과 없음. (+14KB bss의 대부분은 이전에 링크되지 않던 <code>RackSetting.c</code>의 정렬 배열 <code>Rack</code> 구조체)</li>
+</ul>
+
+<h2>6. 아직 구현하지 않은 것</h2>
+<table>
+<tr><th style="width:42%">항목</th><th>현재 상태</th></tr>
+<tr><td><b>정렬 배열 기반 <code>RackSetting_Locate()</code>로 <code>PosFork1.Bay_No / Level_No / St_No</code> 산출 교체</b> (기존 <code>Site_N</code> 대체)</td><td>배열 생성과 <code>Locate</code> 함수는 구현됨, 기존 로직과의 연결(호출)은 아직 없음</td></tr>
+<tr><td>Locate에서 스테이션 위치의 Bay/Level 표시(0 또는 유지)</td><td>사이트별 정책이 달라 미결정 → 기존 동작 유지</td></tr>
+<tr><td><code>RackSetting_StepBay / StepLevel</code>을 수동 운전(<code>Travel_Setup_Move_*</code>)에 연결</td><td>함수와 점유 칸 건너뛰기 로직은 준비됨, 연결은 아직 없음</td></tr>
+<tr><td>레거시 <code>Site_17</code>의 하드코딩 스테이션 표(<code>nDef_Station_Point_L/R</code>: 주행번호, 승강 시작번호, 승강 끝번호, 스테이션번호)</td><td>이식하지 않음(배열 방식이 Vexi 데이터로 대신 생성)</td></tr>
+<tr><td>점유 칸 앞/뒤 정상 베이·레벨 조회 <code>RackSetting_GetStationSpan()</code></td><td>구현만 되어 있고 호출하는 곳 없음</td></tr>
+</table>
+
+<h2>7. 현장 시험 체크리스트 (권장 순서)</h2>
+<ol>
+<li><b>기본 동작 확인</b>: 점유 값을 입력하기 전에 포크 진출, 수동 이동, 지령 수락이 기존과 같은지 확인.</li>
+<li><b>입력 시험</b>(Setup 모드): 4번=1001 → 1번/2번/3번 → 4번=1100 → 4번=0. 디버그 메시지로 <code>Station dim save ... DataCRC</code> 확인.</li>
+<li><b>이동 명령 오작동 없음</b>: 편집 중 1~3번 입력이 크레인을 움직이지 않는지(특히 9300 입력 직후와 비교).</li>
+<li><b>재부팅</b>: 값이 유지되는지, <code>CRC error</code> 메시지나 에러 코드(<code>ERROR1_MCU_PARAM_DATA 6-0</code>)가 없는지.</li>
+<li><b>점유 칸 거절</b>: 점유 구간 안 칸으로 지령 → 거절, 구간 밖 칸 → 통과.</li>
+<li><b>스테이션 정위치 포크 진출</b>: 점유 값이 있는 스테이션에서 정상 입출고가 막히지 않는지(5-2).</li>
+<li><b>Vexi 재전송</b>: 스테이션/셀/금지랙 설정을 다시 내려보낸 뒤에도 점유 값이 유지되고 판정이 정상인지.</li>
+<li><b>해제</b>: 가로 = 0, 높이 = 0 저장 후 기존 동작으로 복귀하는지.</li>
+</ol>
+
+<h2>8. 되돌리는 방법</h2>
+<pre>git diff 6433544 -- Core/Src/RackSetting.c Core/Src/com_tml.c Core/Src/main.c Core/Src/dev_SRM.c Core/Inc/dev_SRM.h
+git checkout 6433544 -- Core/Src/com_tml.c Core/Src/main.c   # 훅 제거(예: 연결 전으로 복귀)</pre>
+<p>스냅샷 <code>6433544</code>에는 <code>RackSetting.c</code>의 점유 블록(입력/저장/판정 함수)은 들어 있지만 외부 연결(com_tml.c, main.c, dev_SRM.c, dev_SRM.h)은 들어 있지 않습니다. <code>com_tml.c</code>와 <code>main.c</code>는 이 작업 이전에 수정된 내용이 없으므로 위 <code>git checkout</code>으로 통째로 되돌려도 됩니다. 반면 <code>dev_SRM.c</code>와 <code>dev_SRM.h</code>는 이 작업 이전부터 사용자님이 수정하던 파일이므로 <b>통째로 되돌리지 말고</b> <code>git diff</code>로 확인해서 이번에 추가한 줄(1장 표의 줄 번호)만 지우세요. 연결을 모두 제거하면 점유 기능은 아무도 호출하지 않는 상태가 되어 기존 동작과 같아집니다.</p>
+
+<div class="nav">
+  <a href="01_스테이션범위판정_원리와사용법.html">← 01. 원리와 사용법</a>
+  <span>02 / 02장</span>
+  <a href="index.html">목차 →</a>
+</div>
+</body></html>

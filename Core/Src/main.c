@@ -395,6 +395,7 @@ void Load_ExtFlash_Setting()
 		*/
 
 		Create_Reference_Position();
+		RackSetting_InitFull();
 
 		//HT100_Param_List_Init();
 	}

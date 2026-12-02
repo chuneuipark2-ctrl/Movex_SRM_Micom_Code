@@ -568,11 +568,15 @@ INT08U RackSetting_StepLevel(INT08U side, INT08U forward, INT32S cur_level_pos, 
 //   승강 점유 구간 = LiftPos - 높이    ~  LiftPos + SDIM_LIFT_UP_MM (위쪽은 고정 80mm)
 //   베이 위치와 레벨 위치가 모두 구간 안에 들어오는 칸 = 스테이션이 차지한 칸 = 건너뜀
 //
-// [연결 방법]  이 파일은 com_tml.c 등 원본을 수정하지 않았다. 아래 2곳만 직접 추가하면 동작한다.
-//   (1) com_tml.c  rxFuncControlReq() 의 #else(실기) 쪽 "switch (pCtrl->Index)" 바로 위에 한 줄 추가
-//           RackSetting_FuncCtrl(pCtrl->Index, pCtrl->Value);
-//       (파일 위쪽에  extern INT08U RackSetting_FuncCtrl(INT08U index, INT32S value);  선언 필요)
-//   (2) 부팅 / 0x95 / 0x99 처리 후 호출하던 RackSetting_InitAll() 을 RackSetting_InitFull() 로 교체
+// [연결 위치]  (헤더 파일이 없어서 공개 함수 선언은 dev_SRM.h 에 있다)
+//   (1) com_tml.c  rxFuncControlReq() : switch 앞에서 RackSetting_FuncCtrl() 호출.
+//       처리했으면 pCtrl->Index 를 0 으로 바꿔 기존 switch(시뮬레이션/실기 둘 다)에 걸리지 않게 한다.
+//   (2) RackSetting_InitFull() 호출 : main.c Load_ExtFlash_Setting() 끝(부팅),
+//       com_tml.c 의 랙설정/셀설정/스테이션설정/금지랙 수신 처리 끝, 랙환경 초기화(Clear) 처리 끝.
+//   (3) dev_SRM.c  Check_Prohibit_Rack() 끝에서 RackSetting_IsStationCellRow() 호출 (스테이션 점유 칸 = 금지칸).
+//       Check_Order_Prohibit_Rack / _1 / Check_Task_Prohibit_Rack 의 "금지랙 0개면 검사 생략" 조기 반환은
+//       RackSetting_HasStationBlock() 가 0 일 때만 적용되게 바꿨다.
+//   점유 값을 하나도 입력하지 않으면(저장 안 함) 위 3곳 모두 기존과 같은 결과가 나온다.
 //
 // [저장 위치]  외부 플래시 ExtFlashSEnv1(4KB) 의 Reserved[1024] 앞부분 306바이트 사용.
 //   "SDim"(4) + 스테이션 50개 x 6바이트 + CRC(2).  CRC = 저장된 값이 깨졌는지 확인하는 검사값
@@ -691,7 +695,8 @@ static INT08U Is_Station_Blocked(INT08U side, INT16U bay, INT08U level)
 }
 
 // 플래시(RAM 미러 m_ExtSEnv1.Reserved)에서 Sdim 읽기.
-//   저장된 적 없음 -> 점유 없음(OK), CRC 불일치 -> 점유 없음 + ERR_CONFIG (기존 동작과 동일하게 안전 쪽)
+//   저장된 적 없음 -> 점유 없음(OK)
+//   CRC 불일치     -> 점유 없음 + ERR_CONFIG + 에러 코드 저장 (ERROR1_MCU_PARAM_DATA, 6, 0 : Station CRC 오류와 동일)
 static INT08U Sdim_LoadFlash(void)
 {
 	StDimBlock_t b;
@@ -709,6 +714,8 @@ static INT08U Sdim_LoadFlash(void)
 #if DEBUG_MSG
 		printf("[RackSetting] Station dim CRC error. DataCRC: 0x%04x CalcCRC: 0x%04x\r\n", b.DataCRC, crc);
 #endif
+		// 기존 Station 설정 CRC 오류(Station_Config_Init)와 같은 에러 코드로 저장
+		save_error_code(ERROR1_MCU_PARAM_DATA, 6, 0);
 		return ERR_CONFIG;
 	}
 
@@ -821,6 +828,7 @@ INT08U RackSetting_FuncCtrl(INT08U index, INT32S value)
 	if((Sdim_Mode != 0) && (index >= 1) && (index <= 3))
 	{
 		Sdim_Timer = m_pgmEnv.timer1ms;
+		m_pgmEnv.Enable_Setup_Move_Position = 0;		// 편집 중에는 어떤 경우에도 이동 명령으로 동작하지 않게
 		n = Sdim_Mode - 1;
 
 		if(index == 1)
@@ -928,4 +936,131 @@ INT08U RackSetting_GetStationSpan(INT08U st_no, INT16U* bay_prev, INT16U* bay_ne
 	}
 
 	return 1;
+}
+
+// 스테이션 점유 범위가 하나라도 적용 중인지 (1 = 있음)
+//   Check_Order_Prohibit_Rack / _1 / Check_Task_Prohibit_Rack 이 "금지랙이 0개면 검사 생략" 하기 전에 확인용.
+//   준비 안 됨(Rack.Ready == 0) 이거나 입력한 점유 값이 없으면 0 -> 기존 동작 그대로.
+INT08U RackSetting_HasStationBlock(void)
+{
+	INT08U i;
+
+	if(!Rack.Ready)
+		return 0;
+
+	for(i=0; i<Rack.Station_Count; i++)
+	{
+		if(SdimRange[i].Valid)
+			return 1;
+	}
+	return 0;
+}
+
+// 포크 작업 칸(행, 베이번호, 레벨번호)이 스테이션이 차지한 칸인지 (1 = 점유 칸, Check_Prohibit_Rack 에서 호출)
+//   행 -> 좌우 : 싱글딥 1행 = 좌, 2행 = 우 / 더블딥 1,2행 = 좌, 3,4행 = 우 (기존 금지랙 판정의 Row_ID 규칙과 같음)
+//   행이 0 이거나 베이/레벨이 0 이면 0 (판단 불가 -> 기존 동작 그대로)
+INT08U RackSetting_IsStationCellRow(INT08U row, INT16U bay, INT08U level)
+{
+	INT08U first_right_row;
+
+	if((row == 0) || (bay == 0) || (level == 0))
+		return 0;
+
+	first_right_row = (m_ExtSEnv.Machine.mType.Fork_Type == FORK_TYPE_SINGLE_DEEP) ? 2 : 3;
+
+	return Is_Station_Blocked((row >= first_right_row) ? RIGHT : LEFT, bay, level);
+}
+
+///---------------------------------------------
+/// 비교 전용 (동작에 쓰지 않음)
+///---------------------------------------------
+
+// 기존 사이트 함수(Site_N)가 계산한 PosFork1 번호와, 정렬 배열로 계산한 번호를 비교만 한다.
+//   - 크레인 동작에 쓰는 값은 건드리지 않는다(읽기만 하고, 결과는 로그/카운터로만 남김).
+//   - 주행/승강이 멈춰 있을 때(정위치 판정 구간)만 비교한다. 이동 중에는 두 방식의 창 크기가 달라 항상 다르게 나온다.
+//   - 호출 위치: Check_Travel_Hoist_Position_State() 맨 앞(Bay/Level 을 0으로 만들기 전 = 기존 계산 결과 그대로)
+//   - 다를 때만, 그리고 이전에 찍은 것과 다른 조합일 때만 한 번 출력한다.
+//   - 끄려면 RACKSETTING_SHADOW_COMPARE 를 0 으로.
+#ifndef RACKSETTING_SHADOW_COMPARE
+#define RACKSETTING_SHADOW_COMPARE		1
+#endif
+
+static INT32U Shadow_Total = 0;		// 비교한 횟수
+static INT32U Shadow_Diff = 0;		// 다르게 나온 횟수
+
+void RackSetting_ShadowCompare(void)
+{
+#if RACKSETTING_SHADOW_COMPARE
+	static INT08U last_valid = 0;
+	static INT08U last_side, last_old_st, last_new_st, last_old_lv, last_new_lv;
+	static INT16U last_old_bay, last_new_bay;
+
+	INT08U side;
+	INT32S trav_pos, lift_pos;
+	INT32S trav_tol, lift_tol;
+	INT08U new_st = 0;
+	INT16U new_bay = 0;
+	INT08U new_lv = 0;
+	INT08U old_st, old_lv;
+	INT16U old_bay;
+
+	if(!Rack.Ready)
+		return;
+
+	// 이동 중이면 비교하지 않음
+	if(m_St.Inv_St[INV_TRAVEL].Status1.MoveFlag || m_St.Inv_St[INV_HOIST].Status1.MoveFlag)
+		return;
+
+	// Site_N 이 쓰는 좌/우 구분과 같은 기준
+	if((m_pgmEnv.Move_PosFlag == MOVE_POSITION_FORK1_L) ||
+	   (m_pgmEnv.Move_PosFlag == MOVE_POSITION_FORK2_L) ||
+	   (m_pgmEnv.Move_PosFlag == MOVE_POSITION_NONE))
+		side = LEFT;
+	else
+		side = RIGHT;
+
+	trav_pos = m_St.Inv_St[INV_TRAVEL].Current_Pos;
+	lift_pos = m_St.Inv_St[INV_HOIST].Current_Pos;
+
+	// 기존 Site_N 과 같이 수동 주행 범위(±200mm) 밖이면 번호를 안 매기므로 비교 제외
+	if((trav_pos < (Rack.Bay_Start - 200)) || (trav_pos > (Rack.Bay_End + 200)))
+		return;
+
+	trav_tol = Check_Available_Trav_InPostion_Tolerance() ? (INT32S)m_ExtSEnv2.TravDrive.InPos_Tolerance : DEF_TRAV_IN_POS_OFFSET;
+	lift_tol = Check_Available_Lift_InPostion_Tolerance() ? (INT32S)m_ExtSEnv2.LiftDrive.InPos_Tolerance : DEF_LIFT_IN_POS_OFFSET;
+
+	if(!RackSetting_Locate(side, trav_pos, lift_pos, trav_tol, lift_tol, &new_st, &new_bay, &new_lv))
+		return;
+
+	old_st = m_St.PosFork1.St_No;
+	old_bay = m_St.PosFork1.Bay_No;
+	old_lv = m_St.PosFork1.Level_No;
+
+	// 스테이션 위에서는 기존 코드가 베이/레벨을 비워 둘 수 있으므로(0) 스테이션 번호만 비교하고,
+	// 스테이션 밖에서는 스테이션 번호 + 베이 + 레벨을 모두 비교한다.
+	Shadow_Total++;
+	if((old_st == new_st) && ((old_st != 0) || ((old_bay == new_bay) && (old_lv == new_lv))))
+		return;
+
+	Shadow_Diff++;
+
+	if(last_valid && (last_side == side) &&
+	   (last_old_st == old_st) && (last_new_st == new_st) &&
+	   (last_old_bay == old_bay) && (last_new_bay == new_bay) &&
+	   (last_old_lv == old_lv) && (last_new_lv == new_lv))
+		return;		// 같은 불일치를 반복해서 찍지 않음
+
+	last_valid = 1;
+	last_side = side;
+	last_old_st = old_st;	last_new_st = new_st;
+	last_old_bay = old_bay;	last_new_bay = new_bay;
+	last_old_lv = old_lv;	last_new_lv = new_lv;
+
+#if DEBUG_MSG
+	printf("[RackSetting] SHADOW DIFF side=%d trav=%ld lift=%ld | old St%d Bay%d Lv%d | new St%d Bay%d Lv%d | diff %lu/%lu\r\n",
+		side, (long)trav_pos, (long)lift_pos,
+		old_st, old_bay, old_lv, new_st, new_bay, new_lv,
+		(unsigned long)Shadow_Diff, (unsigned long)Shadow_Total);
+#endif
+#endif
 }

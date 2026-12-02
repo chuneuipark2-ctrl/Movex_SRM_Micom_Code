@@ -74,6 +74,13 @@ INT08U Check_Fork_CenterSensor();
 INT08U Check_Fork_Center_State();
 void Create_Reference_Position();
 
+// RackSetting.c (헤더 파일이 없어서 외부에서 쓰는 함수 선언만 여기에 둠)
+INT08U RackSetting_InitFull(void);										// 부팅, 랙/셀/스테이션/금지랙 설정 변경 후 호출
+INT08U RackSetting_FuncCtrl(INT08U index, INT32S value);				// Vexi Developer 1~10번 [제어] 명령 처리 (1 = 처리함)
+INT08U RackSetting_HasStationBlock(void);								// 스테이션 점유 범위 적용 중인지
+INT08U RackSetting_IsStationCellRow(INT08U row, INT16U bay, INT08U level);	// 스테이션이 차지한 칸인지
+void RackSetting_ShadowCompare(void);										// 기존 번호와 정렬 배열 번호 비교(로그만, 동작 무관)
+
 INT08U Check_Fork_Center_Alarm(void);
 
 #define INVERTOR_INSTALL_COUNT 3

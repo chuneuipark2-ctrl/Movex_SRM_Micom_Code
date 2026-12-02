@@ -14955,6 +14955,9 @@ void Check_Travel_Hoist_Position_State()
 	INT32S nHomePos_Trav = 0;
 	INT32S nHomePos_Lift = 0;
 
+	// 기존 번호(이 함수가 0으로 지우기 전)와 정렬 배열 번호를 비교만 함 (동작에 영향 없음)
+	RackSetting_ShadowCompare();
+
 	if (checkFusingString((INT08U*)m_ExtSEnv.mDevice.ProjectID.ProjectNo, (INT08U*)HANKOOK_TIRE_TP2, 6) == 0)
 	{
 		// Hankook Tier TP2 
@@ -51267,6 +51270,16 @@ INT08U Check_Prohibit_Rack(CellPosSTR* ptrCell)
 
 
 
+	// Vexi 금지랙에 없으면, 스테이션이 차지한 칸인지 추가 확인 (RackSetting.c, Vexi Developer 에서 입력한 가로/높이)
+	// 스테이션 자체를 대상으로 하는 셀(Station != 0)은 제외. 입력한 점유 값이 없으면 항상 0 이라 기존과 같다.
+	if ((Result == 0) && (ptrCell->Station == 0))
+	{
+		if (RackSetting_IsStationCellRow(ptrCell->Row_ID, ptrCell->Bay_ID, ptrCell->Level_ID))
+		{
+			Result = 11;
+		}
+	}
+
 	return Result;
 }
 
@@ -51275,7 +51288,7 @@ INT08U Check_Order_Prohibit_Rack(INT08U OrderCode, ForkWorkCmdSTR* ForkWorkCmd)
 	INT08U Result = 0;
 	INT08U chk_field = 0;
 
-	if (!m_ExtSEnv1.ProhibitRack.Count)		return 0;
+	if ((!m_ExtSEnv1.ProhibitRack.Count) && (!RackSetting_HasStationBlock()))		return 0;
 
 	// bit0:from_cell, bit1:to_cell
 
@@ -51347,7 +51360,7 @@ INT08U Check_Order_Prohibit_Rack_1(INT08U OrderCode, ForkWorkCmdSTR* ForkWorkCmd
 	INT08U Result = 0;
 	INT08U chk_field = 0;
 
-	if (!m_ExtSEnv1.ProhibitRack.Count)		return 0;
+	if ((!m_ExtSEnv1.ProhibitRack.Count) && (!RackSetting_HasStationBlock()))		return 0;
 
 	// bit0:from_cell, bit1:to_cell
 
@@ -51426,7 +51439,7 @@ INT08U Check_Task_Prohibit_Rack(INT08U nTaskCmd, CellPosSTR* pCellPos)
 	//INT08U nChkCount = 0;
 	//INT08U row = 0, bay = 0, lvl = 0;
 
-	if (!m_ExtSEnv1.ProhibitRack.Count)		return 0;
+	if ((!m_ExtSEnv1.ProhibitRack.Count) && (!RackSetting_HasStationBlock()))		return 0;
 
 	//nChkCount = m_ExtSEnv1.ProhibitRack.Count;
 

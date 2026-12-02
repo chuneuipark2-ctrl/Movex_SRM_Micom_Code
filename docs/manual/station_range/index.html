@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>MX SRM — 스테이션 점유 범위 판정 해설 및 영향 분석 (전 2장)</title>
+<link rel="stylesheet" href="style.css"></head><body>
+
+<h1>MX SRM — 스테이션 점유 범위 판정 해설 및 영향 분석 (전 2장)</h1>
+<p class="meta">대상: <code>MX_SRM_App_Ver_4.4_260507</code> · 작성일: 2026-12-02 · 구현: <code>Core/Src/RackSetting.c</code> 외 4개 파일 연결 · 브라우저 인쇄로 PDF 변환 가능</p>
+
+<div class="note"><b>문서 구성 안내</b><br>
+랙장 안에 있는 스테이션이 베이/레벨 몇 칸을 차지하는지를 <b>Vexi Developer 입력칸(가로/높이/좌우)</b>으로 받아 판정하고, 그 칸을 금지칸처럼 건너뛰게 한 기능의 원리·사용법(01장)과, 기존 코드 대비 정위치 판정·동작 로직에 미치는 영향 및 이상 징후 분석(02장)을 담았습니다.</div>
+
+<h2>목차 (2장)</h2>
+<table class="toc">
+<tr><th style="width:6%">장</th><th style="width:38%">문서 제목</th><th>핵심 내용 요약</th></tr>
+<tr><td><b>01</b></td><td><a href="01_스테이션범위판정_원리와사용법.html">스테이션 점유 범위 판정 — 원리와 사용법</a></td><td>Developer 1~4번 칸 입력 규칙(1001~1050 선택, 1100 저장), 점유 구간 계산식(<code>TravPos ± 가로/2</code>, <code>LiftPos − 높이 ~ +80</code>), 수치 예제, 판정 함수, 플래시 저장 구조와 CRC, 코드 연결 지도</td></tr>
+<tr><td><b>02</b></td><td><a href="02_기존코드대비_영향분석.html">기존 코드 대비 영향 분석</a></td><td>변경 코드 전수, 달라지지 않는 것(정위치 판정·번호 산출), 입력 전/후 결과 비교표, 영향받는 호출 경로, 알아둘 점(정렬 배열은 구현됨 · 번호 산출 연결만 남음), 미구현 항목, 현장 시험 체크리스트, 되돌리는 방법</td></tr>
+</table>
+
+<h2>빠른 참조 — 기존 문서와의 연결</h2>
+<ul>
+<li>랙·셀·스테이션 설정 전체 해설서: <a href="../rack_setting/index.html"><code>docs/manual/rack_setting/index.html</code></a> (01~10장)</li>
+<li>정위치 판정과 정위치 비트: <a href="../rack_setting/06_실시간위치판정과_정위치비트.html"><code>06_실시간위치판정과_정위치비트.html</code></a></li>
+<li>포크 진출 인터록·수동 운전 영향도: <a href="../rack_setting/07_크레인제어로직_영향도_자동_수동_안전.html"><code>07_크레인제어로직_영향도_자동_수동_안전.html</code></a></li>
+<li>Developer 입력칸(함수 제어 0x14)과 위치제어 모드: <a href="../function_analysis/07_예제_상위치하위치_위치제어모드.html"><code>07_예제_상위치하위치_위치제어모드.html</code></a></li>
+</ul>
+
+</body></html>
