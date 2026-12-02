@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>06. 머신런(RunMode) 상태 흐름</title>
+<link rel="stylesheet" href="style.css"></head><body>
+<div class="nav"><a href="index.html">← 목차</a> | <a href="05_통신구조_MCU허브.html">← 05 통신구조</a> | <a href="07_예제_상위치하위치_위치제어모드.html">07 예제 →</a></div>
+
+<h1>06. 머신런(RunMode) 상태 흐름 — 작업 1건이 어떻게 굴러가나</h1>
+<p class="meta">대상: <code>dev_SRM.c : SRM_Machine_Run_Process()</code> (58516~), <code>Travel_Move_Process</code> (55282), <code>Lift_Move_Process</code> (55961), <code>SRM_Start_On</code> (46883), <code>enum enumSRM_RUN_SEQ</code> (dev_SRM.h 1883~) · 줄번호는 현재 워크스페이스 기준(±수 줄 오차 가능)</p>
+
+<div class="note">표기: <span class="tag">사실</span> 코드 직접 확인 · <span class="tag o">추정</span> 정황 추정 · <span class="tag r">주의</span> 함정<br>
+용어: <b>RunMode</b> = <code>m_pgmEnv.SRM_RunMode</code> (작업 시퀀스의 현재 단계, <code>RUN_SEQ_*</code>). <b>Machine State</b> = <code>m_pgmEnv.SRM_Machine_State</code> (장비 운전 준비 단계, <code>SRM_MACHINE_*</code>). 둘은 다른 변수입니다.</div>
+
+<h2>1. 층 구조 — 어떤 상태머신이 몇 개 겹쳐 있나</h2>
+<div class="flow">main loop ── SRM_Manager()
+   ├─ SRM_Machine_Process()        [장비 상태]  INIT→POWER_ON→DRIVE_ON→MANUAL→STAND_BY→ONLINE (+SETUP, FAULT)
+   │       · INIT:  FPGA TCP 소켓 2(ESTABLISHED) 될 때까지 대기 → SRM_Machine_Init_Process[_3]
+   │       · POWER_ON/DRIVE_ON: 컨버터/브레이크/인버터 초기화 (실패 3회→ FAULT)
+   │       · MANUAL 이상: 인버터 통신 3초 무응답 → FAULT + RunMode=ERROR_TRAV_LIFF_STOP
+   ├─ SRM_Demo_Run_Process()       [데모 반복운전]  Demo_Control=1 이면 SRM_Fork_Work_Cmd 반복 투입
+   └─ SRM_Machine_Run_Process()    [작업 시퀀스]    ★ 이 문서의 주제
+           switch(m_pgmEnv.SRM_RunMode)  → RUN_SEQ_*
+                 └─ 이동 단계에서 Travel_Move_Process / Lift_Move_Process 가
+                    다시 자기 서브스텝(m_Trav_Sub_Run_Step / m_Lift_Sub_Run_Step)을 가짐
+                       └─ 서브스텝에서 Auto_Ctr_Travel/Lift → Store_SRM_RxPDO → (10ms) 인버터</div>
+<p>정리: <b>3중 구조</b> — ① Machine State(장비) ② RunMode(작업 단계) ③ Sub_Run_Step(축별 이동 서브스텝). 새 기능은 대개 ②에 단계 하나(또는 몇 개)를 추가하고, 이동은 ③을 재사용합니다.</p>
+
+<h2>2. Machine State (장비 상태) — 한 줄씩</h2>
+<table>
+<tr><th>값</th><th>상태</th><th>의미 / 진입 조건</th><th>근거</th></tr>
+<tr><td>0</td><td><code>SRM_MACHINE_INIT</code></td><td>TCP 소켓이 ESTABLISHED(2)가 되기 전엔 초기화 시작 안 함</td><td>63731</td></tr>
+<tr><td>10</td><td><code>POWER_ON</code></td><td>전원/컨버터 확인. 실패 → 재시도 3회 후 <code>ERROR1_POWER_INIT_ERROR</code> → FAULT</td><td>63765</td></tr>
+<tr><td>20</td><td><code>DRIVE_ON</code></td><td>드라이브 ON 절차. 실패 → <code>ERROR1_CONVERTOR</code></td><td>63792</td></tr>
+<tr><td>30</td><td><code>MANUAL</code></td><td>수동 대기. 포크 인버터 Com/IO 제어 선택(<code>Fork_IO_Manual_Control</code>). <b>Setup 모드가 아니면 인버터 통신 3초 타임아웃 감시</b></td><td>63818–63880</td></tr>
+<tr><td>40/50</td><td><code>STAND_BY_0/1</code></td><td>자동 운전 대기 (세부는 <code>SRM_Machine_Process</code> 후반부 — 이번 조사에서 미확인)</td><td>dev_SRM.h 1730–1731</td></tr>
+<tr><td>60</td><td><code>ONLINE</code></td><td>지상반 연동 운전</td><td>1732</td></tr>
+<tr><td>70</td><td><code>SETUP</code></td><td>파라미터 설정 상태 (<code>SRM_Mode.Bit.Setup</code>)</td><td>1733</td></tr>
+<tr><td>80</td><td><code>FAULT</code></td><td>모든 이상의 종착점. <code>save_error_code</code> 후 이 상태</td><td>1734</td></tr>
+</table>
+<div class="warn"><span class="tag r">주의</span> 같은 파일 1751~1760에 <code>enumSRM_MACHINE_STATE_SEQ</code>가 하나 더 있는데 멤버 이름이 앞 enum과 겹칩니다(<code>SRM_MACHINE_POWER_ON</code> 등). C에서는 동일 이름 재정의가 되지 않으므로 이 정의는 조건부 컴파일/주석 영역에 있을 가능성이 있습니다 — <span class="tag o">추정</span> (확인: 1725~1765 전후의 <code>#if</code>/<code>/*</code> 확인).</div>
+
+<h2>3. RunMode(RUN_SEQ_*) 번호 지도</h2>
+<p><code>dev_SRM.h</code> 1883~ (<span class="tag">사실</span>). 번호가 "구간"으로 나뉘어 있어서 디버깅 때 범위만 보고도 어디 있는지 안다.</p>
+<table>
+<tr><th>범위</th><th>이름</th><th>설명</th></tr>
+<tr><td>0</td><td><code>STAND_BY</code></td><td>대기. 작업 없음. 진입 시 Sub 스텝/플래그 초기화, 작업요구(<code>RequestWork</code>) 비트를 Auto 모드면 1로 올림</td></tr>
+<tr><td>1~15</td><td><code>START, PREPARE_MOVE_0, PREPARE_MOVE_BRAKE_RELEASE_0/1, MOVE_BEFORE_DELAY, START_MOVE_0/1, TRAV_LIFT_MOVING, TRAV_LIFT_STABILZATION_TIME, TRAV_LIFT_AFTER_MOVE, FORK_START</code></td><td><b>주행·승강 이동 구간</b> (이 문서 4장)</td></tr>
+<tr><td>30~41</td><td><code>LOADING_START … LOADING_COMPLETE</code></td><td>적재(GET) — 인터락 → 포크 OUT → 승강 UP → 포크 IN → 완료</td></tr>
+<tr><td>50~61</td><td><code>UNLOADING_START … UNLOADING_COMPLETE</code></td><td>이재(PUT) — 인터락 → 포크 OUT → 승강 DOWN → 포크 IN → 완료</td></tr>
+<tr><td>70</td><td><code>COMPLETE</code></td><td>작업 종료 처리 (<code>case RUN_SEQ_COMPLETE</code> 62684)</td></tr>
+<tr><td>85~88</td><td><code>PLC_COM_0~3</code></td><td>스테이션 PLC 통신(인터록)</td></tr>
+<tr><td>90~94</td><td><code>ERROR_FORK_STOP, ERROR_TRAV_LIFF_STOP, _1,_2,_3</code></td><td>에러 정지 계열. <b>이 구간에 들어오면 SRM_Manager/Run_Process가 "작업 중 통신 에러" 검사를 생략</b></td></tr>
+<tr><td>100~111</td><td><code>FORK/TRAV/LIFT_ORIGIN_0/1, LIFT_SET_HORIZONTAL</code></td><td>원점 설정, 수평</td></tr>
+<tr><td>120~125</td><td><code>SET_AUTO_RACK_*</code></td><td>자동 랙 티칭(세팅)</td></tr>
+<tr><td>150~155</td><td><code>RETURN_HOME_0, _0_1, _0_2, _1, _MOVING, _3, _4</code></td><td>홈 복귀 (case 63063~)</td></tr>
+<tr><td>160</td><td><code>MANUAL_MOVE</code></td><td>수동 이동</td></tr>
+<tr><td>230~, 250~, 270~, 280~, 290~, 300~, 310~, 330~ …</td><td><code>FORK_PUT_MOVE_ST, FORK1_CHECK_CENTER, FORK_TEST, *_SCAN_SENSOR, *_SETUP_MOVE</code></td><td>시험·셋업용 시퀀스. 새 시험 모드는 이런 "미사용 번호 구간"에 추가하는 패턴</td></tr>
+</table>
+
+<h2>4. 이동(MOVE) 1건의 전체 흐름 — 가장 중요한 한 장</h2>
+<p>이동만 하는 작업(<code>WORK_MOVE_ONLY</code>, 예: 보수위치 이동·홈 이동·ORDER_CODE_MOVE)이 지나가는 길입니다. 적재/이재 작업도 앞부분 "이동 구간"은 동일합니다.</p>
+
+<div class="flow">[트리거]  지상반/Vexi → (0x41 ORDER → SRM_Fork_Work_Cmd) → m_WorkData[0]에 이동 스텝 적재 (Store_Work_Data*)
+          → SRM_Fork_Work_Cmd 마지막 줄(46820)이 m_pgmEnv.SRM_RunMode = RUN_SEQ_START 로 세팅
+          ※ ORDER_CODE_MOVE 는 StartOn 이 꺼져 있어도 접수됨(46036~46204 게이트 예외). 적재/이재 계열은 StartOn==1 필요
+          ※ 0x50 START(SRM_Start_On)는 StartOn 비트를 올리고 정전 복구 작업을 재개하는 용도(46883~, 47200~47500)
+          ※ 0x59(보수위치)·0x51(홈)은 SRM_Move_Maintanence_Cmd / SRM_Return_Home 이 직접 RUN_SEQ_START 로 세팅
+
+RUN_SEQ_STAND_BY (0)
+   │   (참고: Vexi에서 Start Off→On 을 빠르게 토글하면 StartOnChange 타이머 1초 경과 + RunMode==STAND_BY 일 때 SRM_Start_On() 이 자동 호출 : 58652~58668)
+   ▼
+RUN_SEQ_START (58873)
+   · Check_Fork_Center_Alarm() — 포크가 센터가 아니면 → ERROR_FORK_STOP
+   · s_WorkInx = (TaskMode? TaskIndex : 0)
+   · RequestWork=0, 부저 1회
+   · m_WorkData[idx].Station_No / TargetPos.Row_ID 로 Move_PosFlag(FORK1_L/R) 결정
+   · SRM_RunTimer = timer1ms
+   ▼
+RUN_SEQ_PREPARE_MOVE_0 (58949)
+   · ForkAct 별로 OrderStatus/OrderProcess 를 DOING / MOVING 으로 기록 (Save_ForkMove_OrderStatus, Save_ForkWork_OrderProcess : alarm.c 1485, 1525)
+   · GET인데 이미 화물 있음 → ERROR1_LOADED_GOODS → ERROR_TRAV_LIFF_STOP
+   · PUT인데 화물 없음 → (HomeReturn_Fault_UseFlag? RETURN_HOME_0 : ERROR1_EMPTY_GOODS)
+   · Check_Trav_lift_In_Postion(idx): 현재가 이미 목표 ±DEF_POSITION_OFFSET 이내?
+        ├ 예 & Rack_fork_obstruction==0 → 이동 생략, s_No_movement=1 → TRAV_LIFT_AFTER_MOVE
+        └ 아니오 → StartPos 저장, Move_Dir 계산, Read_DelayTime(…DELAY_PREFORE_MOVE)
+                    (ENABLE_TRAV_LEFT_MOVE_BRAKE_RELEASE=1이면) Motor_Brake_Release(주행/승강)
+   ▼
+RUN_SEQ_PREPARE_MOVE_BRAKE_RELEASE_0/1 (59132~59212)   브레이크 개방 확인, 3초 안에 안 열리면 재시도(최대 5회) → 실패 시 ERROR1_WORK_TIMEOUT
+   ▼
+RUN_SEQ_MOVE_BEFORE_DELAY (59215)    이동 전 대기시간(s_Delay_Time) 경과 대기
+   ▼
+RUN_SEQ_START_MOVE_0 (59233)   ★ 인버터에 "이동 명령"을 실제로 내리는 순간
+   · 홈/보수 이동: Move_Spd 를 파라미터(Home_Spd_Mode/Maintenance_Spd_Mode)로 → Auto_Ctr_Travel + Auto_Ctr_Lift
+   · 일반 이동: 화물 있으면 AUTO_M(중속), 없으면 AUTO_H(고속) 선택
+        Set_All_Profile_Scurve(...) 로 예상 OperateTime 계산 (01 문서)
+        TravLift_OperTime_SyncFlag:   0 → 주행/승강 동시 출발
+                                      1 → 승강 상승일 때 지연 출발(Sync_TravLift_DiffTime)
+                                      2 → Efficient_Drive_Function: 동시 출발+동시 도착 스케줄러
+        Auto_Ctr_Travel(TargetPos, Move_Spd)  /  Auto_Ctr_Lift(TargetPos, Move_Spd)
+        반환값 != 0 → save_error_code(ERROR1_INVERTER_TRAVEL/HOIST,4,err) → ERROR_TRAV_LIFF_STOP
+   · 이동 방향 NO_MOVEMNT 인 축은 Motor_Application_Stop() 으로 정지 유지
+   ▼
+RUN_SEQ_START_MOVE_1 (59457)   Sub 스텝 0 초기화, Move_PosFlag 갱신, 타임아웃 Get_OverTime_Auto(AUTO_TIMEOUT_MOVE_TRAV_LIFT)
+   ▼
+RUN_SEQ_TRAV_LIFT_MOVING (59481)   ★ 이동 중 감시 루프 (매 main 루프)
+   · Check_SRM_Error_State() → ERROR 정지 (+Efficient_Drive 중이면 해제)
+   · InvertorConnect==0 → ERROR1_SEW_COM
+   · Efficient 모드면 Efficient_Drive_Function(...) 계속 호출 (BUSY=1 / DONE=2 / ERROR=3)
+   · Travel_Move_Process(idx); Lift_Move_Process(idx);   ← 5장
+   · (Trav Sub==10 && Lift Sub==10) → 둘 다 도착
+        Stabilzation_TimeSet.CaseCount==0 ? AFTER_MOVE : STABILZATION_TIME 에서 추가 대기
+   · Sub==100 → 에러 정지
+   ▼
+RUN_SEQ_TRAV_LIFT_STABILZATION_TIME (59606)   안정화 시간 대기 (선택)
+   ▼
+RUN_SEQ_TRAV_LIFT_AFTER_MOVE (59617)
+   · 이동 후 대기시간(delay_time, 이동 생략이면 DEF_DELAY_AFTER_MOVE) 경과
+   · Move_Maintanence_Flag 또는 Rack_fork_obstruction==1 → 바로 COMPLETE 처리
+   · 아니면 정위치 최종 판정: TargetPos ± InPos_Tolerance (재확인 시 + InPos_Hysteresis)
+        - 주행 정위치 / 승강 정위치 / 스테이션이면 Position1.Bit.Trav_Left 등으로도 판정
+        - 벗어나면 nErrorFlag(1:초과, 2:미달, 3:판정불일치) 와 nErrorDistance(최대 255) 로 에러 보고/재시도
+        - ForkAct 별로 OrderProcess = ARRIVED_FROM / ARRIVED_TO / MOVE COMPLETE
+   ▼
+ ┌ MOVE_ONLY 이면 : OrderStatus_Move = COMPLETE → RUN_SEQ_COMPLETE (70) → STAND_BY(0)
+ ├ GET(적재)      : RUN_SEQ_LOADING_START (30) …
+ └ PUT(이재)      : RUN_SEQ_UNLOADING_START (50) …</div>
+
+<h2>5. 축별 이동 서브스텝 — <code>Lift_Move_Process</code> (주행도 같은 구조)</h2>
+<p><code>dev_SRM.c</code> 55961~56580 (<span class="tag">사실</span>). <code>m_Lift_Sub_Run_Step</code> 값:</p>
+<table>
+<tr><th>Step</th><th>하는 일</th></tr>
+<tr><td><b>0</b></td><td>초기화: <code>Move_Complete=0</code>, 타이머 시작, 감속 도그(Decel Dog) 위치 테이블 구성(<code>DecelDogErr.Fwd1_Pos1… ± Offset</code>), 타임아웃 값 <code>Get_OverTime_Auto</code> → Step 1</td></tr>
+<tr><td><b>1</b></td><td><b>이동 중</b>: 모터 회전 중이면 10 ms마다 <code>Profile_Scurve_Control(INV_HOIST)</code>(속도 프로파일 추적). 상승/하강 방향별로 <b>감속 도그 센서(<code>IN_LDU/IN_LDD</code>) 위치 검증</b>(어긋나면 <code>ERROR1_LIFT_DECEL_DOG</code> → Step 90). <code>Forward_Decel_No/Reverse_Decel_No_Or_Gox</code>(현재 감속 구간)과 <code>DecelRange1/2_Mode</code>에 따라 <code>Auto_Ctr_Lift(Target, LIFT_VEL_AUTO_DEC_1/2)</code> 로 <b>속도 단계 낮춤</b> 또는 에러. 타임아웃 시 <code>InPositon[].RetryCount</code>/<code>RetryOffset</code> 로 재시도(Step 95~97) 아니면 <code>ERROR1_WORK_TIMEOUT</code>(Step 90). 마지막에 <code>check_inverter_In_position_reach(INV_HOIST, Target)</code> 이면 이동거리/시간 기록하고 <b>Step 10</b></td></tr>
+<tr><td><b>10</b></td><td><b>이동 완료</b>: 모터 정지(<code>Motor_Turning==0</code> 또는 속도&lt;1) 이고 <code>BrakeOnDelayTime==0</code> 이면 브레이크 닫기(<code>Motor_Brake_Enable</code>). RunMode 측은 이 값(10)을 보고 다음으로 진행</td></tr>
+<tr><td>90, 91</td><td>이동 정지: <code>Auto_Ctr_Lift(Target, LIFT_VEL_EMG)</code> (속도 0), 100 ms 후 현재속도 0 확인(5초 초과면 <code>Motor_Application_Stop</code>) → Step 100</td></tr>
+<tr><td>95, 96, 97</td><td>재시도 경로: 정지 → CREEP 속도로 다시 접근 → Step 1</td></tr>
+<tr><td><b>100</b></td><td><b>에러 종료</b>(RunMode 쪽이 감지해 <code>ERROR_TRAV_LIFF_STOP</code>로 전환)</td></tr>
+</table>
+<div class="note">도착 판정이 두 겹입니다. ① 이동 서브스텝: <code>check_inverter_In_position_reach()</code> — <code>InPos_Tolerance + InPos_Hysteresis</code> (파라미터 미설정이면 <code>DEF_*_IN_POS_OFFSET / DEF_*_POS_HYSTERESIS</code> 기본값). ② <code>RUN_SEQ_TRAV_LIFT_AFTER_MOVE</code>: 안정화 후 <b>"1차는 Tolerance만, 재확인은 +Hysteresis"</b>로 최종 정위치 판정 (59690~59710). 새 모드를 만들어도 이 두 판정을 재사용하는 것이 안전.</div>
+
+<h2>6. 에러 정지 경로 (공통)</h2>
+<div class="flow">어디서든 save_error_code(ERRORx_..., 상세1, 상세2)
+        ▼
+RunMode = RUN_SEQ_ERROR_TRAV_LIFF_STOP (91)  또는  ERROR_FORK_STOP (90)
+        ▼ (90~94 각 단계)  Auto_Ctr_*(…, EMG) 로 속도 0, 브레이크 닫기, 상태 FAULT 반영 …
+        ▼
+m_St.SRM_Status1.Bit.Fault=1  →  지상반 0x30 응답으로 알림
+        ▼ 지상반/Vexi 0x52 ERROR_RESET → SRM_fault_reset() → STAND_BY 복귀</div>
+<p>※ 90~94 상세 단계는 이번 조사에서 읽지 않음 — 새 모드의 에러 경로를 만들 때 먼저 <code>case RUN_SEQ_ERROR_TRAV_LIFF_STOP</code> 를 읽으세요 (<span class="tag o">추정</span>: 정지→브레이크→상태정리 순).</p>
+
+<h2>7. 적재/이재 구간 지도 (줄번호로 길찾기)</h2>
+<table>
+<tr><th>RunMode</th><th>case 시작 줄</th><th>핵심</th></tr>
+<tr><td>LOADING_START (30)</td><td>60624</td><td>진입 직후 <code>Motor_Brake_Enable(INV_HOIST)</code> 호출(60627) 확인. 인터록(PLC) 분기 등 나머지는 미조사 <span class="tag o">추정</span></td></tr>
+<tr><td>LOADING_FORK_OUT (34)</td><td>60887</td><td>포크 진출</td></tr>
+<tr><td>LOADING_FORK_OUT_PRE_LIFT / LIFT_UP</td><td>60949 / 61015</td><td><b>하위치→상위치로 승강 상승</b> (화물 들어올림). 목표를 <b>상대값</b>으로 계산: <code>현재위치 + LevelUpOffset + |LevelDnOffset|</code> (스테이션이면 <code>StationSet[n]</code>의 값). <code>Auto_Ctr_Lift(목표, LIFT_VEL_LIFT_AUTO_FORKOUT)</code>를 <b>RunMode case에서 직접 호출</b> → 다음 case에서 <code>check_inverter_In_position_reach</code>로 도착 확인, <code>Get_OverTime_Auto(AUTO_TIMEOUT_MOVE_FORK_OUT_LIFT)</code> 타임아웃 (60960–61062)</td></tr>
+<tr><td>LOADING_COMPLETE</td><td>61202</td><td>화물 확인</td></tr>
+<tr><td>UNLOADING_FORK_OUT_PRE_LIFT / LIFT_DOWN</td><td>61740 / 61784</td><td><b>상위치→하위치로 승강 하강</b> (화물 내려놓음). 목표 = <code>현재위치 − LevelUpOffset − |LevelDnOffset|</code> (61747–61761), 같은 <code>LIFT_VEL_LIFT_AUTO_FORKOUT</code> 직접 호출 + <code>check_inverter_In_position_reach</code> 완료판정 (61800)</td></tr>
+<tr><td>COMPLETE (70)</td><td>62684</td><td>완료 처리, 상태 정리</td></tr>
+<tr><td>RETURN_HOME_0…</td><td>63063~</td><td>홈 복귀. 홈 목표는 63180~63255에서 <code>StationSet[].InPosition.TravPos/LiftPos</code> 또는 <code>CellConfig_Left.BayPos/LvPos[0]</code></td></tr>
+</table>
+<div class="good">주목: <b>LOADING_FORK_OUT_LIFT_UP / UNLOADING_FORK_OUT_LIFT_DOWN 이 이미 "승강 하위치↔상위치 이동"을 하는 시퀀스</b>입니다. 즉 기존 코드에는 승강 이동에 <b>두 가지 패턴</b>이 공존합니다.
+<ol>
+<li><b>큐 패턴</b> — 절대 목표(<code>m_WorkData[].DrvData[INV_HOIST].TargetPos</code>)를 만들어 <code>RUN_SEQ_START_MOVE_0 → TRAV_LIFT_MOVING</code> 경로로 이동 (셀/스테이션 이동 전반).</li>
+<li><b>RunMode 직접 패턴</b> — 해당 case 안에서 <code>Auto_Ctr_Lift(현재±(상+|하|), LIFT_VEL_LIFT_AUTO_FORKOUT)</code>를 한 번 호출하고, 다음 case에서 <code>check_inverter_In_position_reach</code> + 타임아웃으로 완료 판정 (포크 진출 중 승강).</li>
+</ol>
+상/하위치 위치제어 모드를 새로 만든다면 이 두 case(61015, 61784)가 "현재 구현이 상/하위치 이동을 어떻게 하는지"의 정답지입니다. (<a href="07_예제_상위치하위치_위치제어모드.html">07 문서</a>)</div>
+
+<h2>8. 타이머/시간 도구 정리</h2>
+<table>
+<tr><th>도구</th><th>의미</th></tr>
+<tr><td><code>m_pgmEnv.timer1ms</code></td><td>TIM3 ISR이 올리는 전역 ms 틱(오버플로 있음)</td></tr>
+<tr><td><code>getCalcTimer1ms(start)</code> / <code>SetTimer1ms(&amp;t)</code></td><td>경과시간 계산 / 시작 시각 저장 (alarm.c 70, 88)</td></tr>
+<tr><td><code>m_pgmEnv.SRM_RunTimer</code></td><td>RunMode 단계 진입 시각 — 각 case의 "N ms 후" 판단용</td></tr>
+<tr><td><code>Read_DelayTime(ForkAct, DELAY_*)</code></td><td>이동 전/후 등 파라미터화된 대기시간</td></tr>
+<tr><td><code>Get_OverTime_Auto(AUTO_TIMEOUT_*)</code></td><td>동작별 타임아웃(초과 시 <code>ERROR1_WORK_TIMEOUT</code>)</td></tr>
+<tr><td><code>Invertor_ComTimeOver</code></td><td>인버터 마지막 정상 응답 시각 — Machine State가 3초 무응답 감시</td></tr>
+</table>
+
+<h2>9. 새 시퀀스를 끼워 넣을 때의 안전 체크리스트 (설계 관점)</h2>
+<ol>
+<li><b>STAND_BY에서만 시작</b>: <code>SRM_RunMode == RUN_SEQ_STAND_BY</code> 확인 (기존 핸들러들이 <code>result = 8</code> 등으로 거부하는 패턴 — rxCmdMoveMaintanence).</li>
+<li><b>시작 조건</b>: EMO/세이프티플러그(<code>OrderRejectCondition</code>), <code>Fault</code>, 포크 센터(<code>Check_Fork_Center_Alarm</code>), 작업 진행 중(<code>OrderStatus_*==DOING</code>) 검사.</li>
+<li><b>목표값 범위</b>: <code>ManualDrive.StartPos/EndPos</code>(0이면 거부!) 및 소프트리미트 — <code>Auto_Ctr_*</code>가 내부에서 검사하고 <code>M_CTR_ERROR_*</code> 반환.</li>
+<li><b>완료 판정은 재사용</b>: Sub 스텝 10(이동완료) + AFTER_MOVE 정위치 확인.</li>
+<li><b>모든 종료 경로에서 StartOnFlag/플래그/브레이크/Efficient 해제</b> (<code>Move_Maintanence_Flag</code> 처럼 전역 플래그는 완료 시 반드시 내려야 다른 경로가 오염되지 않음 — 이 플래그가 <code>Auto_Ctr_Lift</code>의 소프트리미트 함수 선택까지 바꿉니다: 2560).</li>
+<li><b>상태 보고</b>: <code>m_St.ForkWork[0].OrderStatus_Move / OrderProcess_Move</code> 를 갱신해야 지상반이 진행/완료를 압니다.</li>
+</ol>
+
+<div class="nav"><a href="index.html">← 목차</a> | <a href="07_예제_상위치하위치_위치제어모드.html">07 예제 →</a></div>
+</body></html>

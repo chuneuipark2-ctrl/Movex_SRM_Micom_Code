@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>02. Vexi ↔ MCU TML 프로토콜 패킷 해부</title>
+<link rel="stylesheet" href="style.css"></head><body>
+<div class="nav">
+  <a href="01_전체흐름_아키텍처지도.html">← 01. 전체 흐름</a>
+  <span>02 / 10장</span>
+  <a href="03_외부Flash_메모리맵과_구조체.html">03. 외부 Flash 메모리맵 →</a>
+</div>
+
+<h1>02. Vexi ↔ MCU TML 프로토콜 패킷 해부</h1>
+<p class="meta">관련 소스: <code>Core/Inc/com_tml.h</code> (75~95행), <code>Core/Src/com_tml.c</code> (3329~4685행, 6300~6385행)</p>
+
+<div class="note">Vexi에서 "랙 설정 / 셀 설정 / 스테이션 설정" 버튼을 누를 때 실제로 날아오는 바이트 배열과, MCU가 이를 검증·거부·수락하는 모든 조건을 바이트 오프셋 단위로 해부합니다.</div>
+
+<h2>1. TML 프레임 공통 외피와 디스패처</h2>
+<div class="flow">[STX 4B: 0x16 0x16 0x16 0x16] + [ComHeaderSTR (Src/Dst/Cmd/Cmd2/Len)] + [Data[0..Len-1]] + [CRC16 2B] + [ETX 1B: 0xF5]
+   · 응답 프레임의 Cmd = 요청 Cmd | 0x80  (예: 0x95 요청 → 0x95|0x80 = 0x95? 주의: 이미 최상위 bit7=1인 0x90번대라 그대로 0x95!)</div>
+<div class="warn"><span class="tag r">임베디드 디테일</span> TML 명령이 <code>0x41</code>일 때는 <code>0x41 | 0x80 = 0xC1</code>로 바뀌지만, 랙 파라미터 명령들은 <code>0x94 ~ 0xA0</code>으로 <b>이미 최상위 비트(0x80)가 1</b>입니다! 따라서 <code>pCom-&gt;Header.Cmd | 0x80</code>을 수행해도 응답 Cmd 값은 요청과 동일한 <code>0x94 ~ 0xA0</code>으로 나갑니다. 패킷 스니핑 시 요청/응답 구분은 방향(Src/Dst ID)과 길이(Len)로 해야 합니다.</div>
+
+<h3>중요한 역사적 변경: 0x92 / 0x93 (구 RackEnv) 폐기!</h3>
+<pre><span class="ln">com_tml.h:75 </span>#define TY_NOT_DEF_PROCOTOL   0x92  <span class="cm">// 구 랙 환경 조회 (23. 8. 21 삭제)</span>
+<span class="ln">com_tml.h:76 </span>#define TY_NOT_DEF_PROTOCOL1  0x93  <span class="cm">// 구 랙 환경 설정 (23. 8. 21 삭제)</span>
+<span class="ln">com_tml.c:6300</span><span class="cm">/*case TY_RACK_ENV_REQ: rxRackEnvReq(port, (TMLComPTR)pCom); break;*/</span>
+<span class="ln">com_tml.c:6301</span><span class="cm">/*case TY_RACK_ENV_SET: rxRackEnvSet(port, (TMLComPTR)pCom); break;*/</span></pre>
+<p><code>com_tml.c</code> 3329~3500행에 <code>rxRackEnvReq / rxRackEnvSet</code> 함수 본체는 죽은 코드로 남아 있으나 <code>rxDataAnalysis()</code> 스위치문에서 주석 처리되어 **절대 호출되지 않습니다**. 대신 <code>BayCount</code>와 <code>LvCount</code> 설정 기능은 **<code>0x95 (TY_CELL_ENV_SET)</code> 패킷 앞부분에 합쳐졌습니다.**</p>
+
+<h2>2. [0x95 / 0x94] 셀 좌표 + 랙 카운트 설정 (rxCellEnvSet / Req)</h2>
+<p>Vexi에서 좌/우 랙의 Bay 주행 좌표와 Level 승강 좌표를 내려보낼 때 <b>총 4번의 패킷(DataType 1, 2, 3, 4)</b>으로 나누어 전송합니다 (<code>com_tml.c:3603~3869</code>).</p>
+
+<h3>0x95 요청 Data[] 바이트 레이아웃</h3>
+<table>
+<tr><th>바이트 오프셋</th><th>타입</th><th>변수명</th><th>의미 및 유효 조건</th></tr>
+<tr><td><code>Data[0]</code></td><td>INT08U</td><td><code>nRackType</code></td><td>반드시 <code>1</code> (SRM). 아니면 <code>nError = 1</code></td></tr>
+<tr><td><code>Data[1..2]</code></td><td>INT16U (LE)</td><td><code>nBayCount.W</code></td><td>전체 Bay 개수 (1 ~ 256). <code>RackConfig.BayCount</code>에 저장됨</td></tr>
+<tr><td><code>Data[3..4]</code></td><td>INT16U (LE)</td><td><code>nLvCount.W</code></td><td>전체 Level 개수 (1 ~ 128). <code>RackConfig.LvCount</code>에 저장됨</td></tr>
+<tr><td><code>Data[5]</code></td><td>INT08U</td><td><code>nDataType</code></td><td><code>1</code>=좌측 BayPos, <code>2</code>=좌측 LvPos, <code>3</code>=우측 BayPos, <code>4</code>=우측 LvPos. 그 외 <code>nError = 2</code></td></tr>
+<tr><td><code>Data[6]</code></td><td>INT08U</td><td><code>nStart</code></td><td>시작 인덱스 (0-based). <b>현재 코드는 <code>nStart != 0</code>이면 무조건 <code>nError = 3</code> 거부!</b> (무조건 0번부터 통째 전송만 허용)</td></tr>
+<tr><td><code>Data[7]</code></td><td>INT08U</td><td><code>nEnd</code></td><td>끝 인덱스 (0-based). 개수 <code>nCellDataCnt = nEnd + 1</code>.<br><span class="tag r">잠재 한계</span> <code>nEnd</code>가 <code>Data[7]</code> 1바이트(0~255)이므로 Bay 256개(nEnd=255)가 물리적 상한입니다.</td></tr>
+<tr><td><code>Data[8 ..]</code></td><td>INT32U × N</td><td><code>pCellData</code></td><td>좌표 배열 (단위: mm, Little-Endian). <code>(Header.Len - 8) / 4 == nCellDataCnt</code> 아니면 <code>nError = 5</code></td></tr>
+</table>
+
+<h3>0x95 검증 게이트 &amp; 에러코드 전체 표</h3>
+<table>
+<tr><th>에러코드</th><th>발생 조건 (com_tml.c 3649~3778)</th><th>의미</th></tr>
+<tr><td><code>0</code></td><td>정상</td><td>Flash 저장 + <code>Create_Reference_Position()</code> 즉시 실행 + <code>wait1ms(100)</code> 후 ACK 응답</td></tr>
+<tr><td><code>1</code></td><td><code>nRackType != 1</code></td><td>Rack Type 필드 이상</td></tr>
+<tr><td><code>2</code></td><td><code>nDataType</code> ∉ {1, 2, 3, 4}</td><td>Data Type 필드 이상</td></tr>
+<tr><td><code>3</code></td><td><code>nStart != 0</code> 또는 <code>nStart &gt; nEnd</code></td><td>시작 인덱스가 0이 아님</td></tr>
+<tr><td><code>4</code></td><td><code>nCellDataCnt &gt; MAX_BAY/LEVEL_COUNT</code> 또는 <code>&gt; nBayCount/nLvCount</code></td><td>최대 개수 초과 또는 랙 카운트 불일치</td></tr>
+<tr><td><code>5</code></td><td><code>(Header.Len - 8) / 4 != (nEnd + 1)</code></td><td>패킷 길이와 데이터 개수 불일치</td></tr>
+<tr><td><code>6</code></td><td><code>nBayPos[i] &gt; nBayPos[i+1]</code> (또는 <code>nLvPos</code>)</td><td><b>오름차순 위반!</b> (주의: <code>&gt;</code>만 검사하므로 같은 값 중복은 통과됨)</td></tr>
+<tr><td><code>7</code></td><td><code>ManualDrive.StartPos/EndPos</code>가 0이 아닐 때 그 범위를 벗어남</td><td><b>수동운전 최소~최대 범위를 벗어난 셀 좌표!</b> (즉, 드라이브 파라미터의 ManualDrive를 먼저 세팅해야 함!)</td></tr>
+<tr><td><code>10</code></td><td><code>m_St.SRM_Mode.Bit.Setup == 0</code></td><td>셋업 모드가 아님</td></tr>
+</table>
+
+<h3>수신 직후 MCU가 수행하는 저장 동작 (3785~3850행)</h3>
+<ol>
+<li><code>ExtFlash_ReadData(EXT_RACK_ENV0_ADDR_START, &amp;m_ExtSEnv0, 4096)</code>으로 최신 Flash 상태를 읽음.</li>
+<li><code>nDataType</code>에 따라 <code>CellConfig_Left</code> 또는 <code>CellConfig_Right</code>를 복사한 뒤, 대상 배열(<code>BayPos</code> 또는 <code>LvPos</code>) 전체를 <b>0으로 싹 밀고(memset)</b> 새 데이터만 복사 → 이전 설정에서 Bay 수가 더 많았더라도 찌꺼기가 남지 않게 처리.</li>
+<li><code>Set_Cell_Config_1(&amp;nWrite_Cell, 0 또는 1)</code> 호출 → 좌+우 합산 CRC16 갱신 후 Flash 기록.</li>
+<li><code>nWrite_RackCfg.BayCount = nBayCount.W; LvCount = nLvCount.W;</code> → <code>Set_Rack_Config()</code> 호출.</li>
+<li><b><code>Create_Reference_Position()</code> 호출</b> → RAM의 <code>m_pgmEnv.PosSeq_*</code> 눈금 배열 즉시 재정렬!</li>
+</ol>
+
+<h2>3. [0x99 / 0x98] 스테이션 설정 (rxStationEnvSet / Req)</h2>
+<p><code>Data[0]</code>부터 <code>StationSetupSTR</code>(1,018 바이트) 구조체가 통째로 매핑됩니다 (<code>com_tml.c:3905~4108</code>).</p>
+<table>
+<tr><th>검증 순서</th><th>검사 조건 (i = 0 .. TotalUseCnt - 1)</th><th>실패 시 에러코드</th></tr>
+<tr><td>모드</td><td><code>m_St.SRM_Mode.Bit.Setup == 1</code></td><td><code>10</code></td></tr>
+<tr><td>개수</td><td><code>TotalUseCnt &lt;= 50 (MAX_STATION_COUNT)</code></td><td><code>1</code></td></tr>
+<tr><td>인터록 방식</td><td><code>InterLock_Type</code> ∈ {0:미사용, 1:8비트센서, 2:통신}</td><td><code>2</code></td></tr>
+<tr><td>스테이션 타입</td><td><code>Type == 0</code>이면 해당 슬롯 0 초기화(건너뜀), <code>1~4</code>(입고/출고/입출고/가상)만 유효</td><td><code>3</code></td></tr>
+<tr><td>주행 범위</td><td><code>InPosition.TravPos</code> ∈ <code>[TravDrive.ManualDrive.StartPos, EndPos]</code></td><td><code>4</code></td></tr>
+<tr><td>승강 범위</td><td><code>InPosition.LiftPos</code> ∈ <code>[LiftDrive.ManualDrive.StartPos, EndPos]</code></td><td><code>5</code></td></tr>
+<tr><td>포크 깊이</td><td><code>ForkDepth</code> ∈ <code>[ForkDrive.ManualDrive.LeftPos, RightPos]</code> (좌측은 음수, 우측은 양수)</td><td><code>6</code></td></tr>
+<tr><td>상위치 오프셋</td><td><code>LevelUpOffset</code> ∈ <code>[20, 255]</code> (단, 0이면 기본값 80으로 치환 코드가 안쪽에 있으나 바깥 조건이 <code>&gt;= 20</code>이라 <b>실제로 0을 보내면 에러 7 발생!</b> <span class="tag r">코드 모순</span>)</td><td><code>7</code></td></tr>
+<tr><td>하위치 오프셋</td><td><code>LevelDnOffset</code> ∈ <code>[-128, -20]</code> (마찬가지로 0 보내면 바깥 조건 <code>&lt;= -20</code>에 걸려 <b>에러 8 발생!</b>)</td><td><code>8</code></td></tr>
+<tr><td>인터록 번호</td><td>8비트 센서면 <code>0~8</code>, 통신이면 <code>0~50</code></td><td><code>9</code></td></tr>
+</table>
+<p>통과 시 실제 사용 슬롯 수(<code>nUse_Count</code>)로 <code>TotalUseCnt</code>를 덮어쓰고 <code>Set_Station_Config(&amp;nWriteBuf)</code> 저장 후 <b><code>Create_Reference_Position()</code>을 호출</b>합니다.</p>
+
+<h2>4. [0x97 / 0x96] 셀 오프셋 분할 전송 (rxCell_Offset_EnvSet / Req)</h2>
+<p>최대 32,768개 셀을 한 패킷에 못 담으므로 **패킷당 최대 128개(조회 시 150개)**씩 쪼개어 보냅니다 (<code>com_tml.c:4491~4680</code>).</p>
+<ul>
+<li><b>요청 헤더(6B)</b>: <code>Data[0]=RackType(1)</code>, <code>Data[1..2]=nTotalOffsetCount(총 전송할 셀 수)</code>, <code>Data[3..4]=nNowIndex(현재 시작 순번, 첫 패킷=0)</code>, <code>Data[5]=nRecvDataCount(이번 패킷 셀 개수 ≤ 128)</code>, <code>Data[6..]=CellOffsetSTR × N</code>.</li>
+<li><code>nNowIndex == 0</code>일 때 임시 비트맵 <code>s_TmpUseFlag[4096]</code>을 전부 <code>0xFF</code>(미사용=1, Active-Low!)로 초기화하고 <code>s_Process_Idx = 0</code>으로 리셋합니다.</li>
+<li>각 원소의 블록 번호(<code>Bay / 4</code>, 4KB 단위)를 계산해 Flash에서 4KB를 읽고 수정한 뒤 블록이 바뀔 때만 <code>Write_CellOffset_Block()</code>으로 기록해 Flash 마모와 시간을 줄입니다.</li>
+<li>누적 처리 개수 <code>s_Process_Idx == nTotalOffsetCount</code>가 되는 **마지막 패킷**에서 <code>Write_CellOffset_InitCode()</code>(CRC 전체 재계산) + <code>EXT_CELL_OFFSET_USEFLAG_ADDR_START</code>에 4KB 비트맵 기록 + <code>m_pgmEnv.CellOffsetUseCount</code>를 갱신합니다.</li>
+<li>만약 <code>nTotalOffsetCount == 0</code>을 보내면 기존 셀 오프셋 전체 삭제(<code>Clear_CellOffset_Config()</code>)로 동작합니다.</li>
+</ul>
+
+<h2>5. [0x9D / 0x9F / 0xA0] 금지랙 · 특수랙 · 초기화</h2>
+<ul>
+<li><b>0x9D 금지랙 설정 (<code>rxProhibitRackEnvSet</code>)</b>: <code>ProhibitRackSTR</code> 수신 → 각 항목을 <code>Check_InhibitRack_Data()</code>로 검사(Row ≤ 4, Bay ≤ BayCount, Lv ≤ LvCount) → <code>Set_ProhibitRack_Config()</code>로 <code>m_ExtSEnv1.ProhibitRack</code> 저장.</li>
+<li><b>0x9F 특수랙 설정 (<code>rxSpecialRackEnvSet</code>)</b>: 별도 범위 검증 없이 Setup 모드만 확인 후 <code>Set_SpecialRack_Config()</code> 저장.</li>
+<li><b>0xA0 환경 초기화 (<code>rxRackEnvInitializeSet</code>, 4249행)</b>: <code>Data[0]==1</code>일 때 <code>Data[1]</code> 비트별로 선택 삭제 — <code>bit7</code>: RackConfig(<b>재부팅</b>), <code>bit6</code>: CellConfig(<b>재부팅</b>), <code>bit5</code>: CellOffset, <code>bit4</code>: Station, <code>bit3</code>: Prohibit, <code>bit2</code>: Special. <code>is_reset==1</code>이면 응답 송신 직후 <code>controlCpuReset()</code>으로 MCU를 리셋합니다!</li>
+</ul>
+
+<div class="bad"><b>시운전 시 가장 많이 겪는 순서 함정</b><br>
+새 보드(초기화된 Flash)에 Vexi로 세팅을 밀어 넣을 때 <b>반드시 ① 드라이브 설정(0xA4 주행, 0xA6 승강, 0xA8 포크의 ManualDrive 최소/최대값) → ② 셀 설정(0x95) → ③ 스테이션 설정(0x99)</b> 순서로 넣어야 합니다.<br>
+이유: ①이 안 들어가 있으면 0x99 스테이션 설정은 <code>ManualDrive</code>가 0~0이라 에러 4/5/6으로 거부되며, ②보다 ③을 먼저 넣으면 <code>Create_Reference_Position()</code>이 <code>Check_RackEnv_Config() == 0</code>에서 조기 리턴해 눈금이 생성되지 않습니다!</div>
+
+<div class="nav">
+  <a href="01_전체흐름_아키텍처지도.html">← 01. 전체 흐름</a>
+  <span>02 / 10장</span>
+  <a href="03_외부Flash_메모리맵과_구조체.html">03. 외부 Flash 메모리맵 →</a>
+</div>
+</body></html>

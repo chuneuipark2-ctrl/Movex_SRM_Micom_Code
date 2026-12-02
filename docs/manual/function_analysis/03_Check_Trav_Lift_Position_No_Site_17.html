@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>Check_Trav_Lift_Position_No_Site_17 분석</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+<div class="nav"><a href="index.html">← 목차</a> · <a href="04_하드코딩_설계검토.html">하드코딩 설계검토 →</a></div>
+<h1>Check_Trav_Lift_Position_No_Site_17() — 현재 좌표 → Bay / Level / Row / Station</h1>
+<p class="meta">대상: <code>Core/Src/dev_SRM.c</code> 21483~22050행 (약 570줄) · Hankook Tire TP2 · TBR SIDEWALL 현장 · 함수 크기(ELF): 0x0EC0 = 3,776 byte · 원본 코드 수정 없음(읽기 전용 분석)</p>
+
+<div class="note"><b>한 줄 요약</b><br>
+주행/승강 현재 위치(mm)를 랙 좌표(Bay·Level·Row) 또는 스테이션 번호로 환산해 <code>m_St.PosFork1</code> 에 <b>100ms 마다 갱신</b>하는 함수입니다.<br>
+부팅 후 1회는 <b>Bay/Level/스테이션 인덱스표 초기화</b>, 이후는 <b>이진탐색 → 인덱스 → Bay/Level 계산</b> 을 합니다.</div>
+
+<h2>1. 어디서 선택·호출되나</h2>
+<pre>
+<span class="ln">22160 </span>else if (m_ExtSEnv.mDevice.ProjectID.Group_ID == HANKOOK_TIRE_TP2_TBR_SIDEWALL)
+<span class="ln">22161 </span>{
+<span class="ln">22162 </span>    s_fpPosition   = Check_Trav_Lift_Position_No_Site_17;
+<span class="ln">22163 </span>    s_fpForkEnable = Check_Fork_Out_Enable_State;
+<span class="ln">22165 </span>    m_pgmEnv.Project_Site_No = 17;
+<span class="ln">22166 </span>}
+</pre>
+<p><code>Check_Trav_Lift_Postion_State_Proc()</code> (22052~) 가 부팅 시 ProjectNo / Group_ID 로 현장을 판별해 <b>함수 포인터</b> <code>s_fpPosition</code> 에 현장 함수를 꽂고, 이후 주기 호출합니다. Site 5, 8, 9, 10, 11, 12, 13, 15, 16, 17 이 같은 틀의 사본입니다.</p>
+
+<h2>2. 구조 지도</h2>
+<table>
+<tr><th>행</th><th>구간</th><th>내용</th></tr>
+<tr><td>21483~21550</td><td>선언부</td><td>static 인덱스 변수(<code>s_Bay_Start_*</code>, <code>s_Lv_*</code>), 스테이션 하드코딩표 <code>nDef_Station_Point_L/R</code></td></tr>
+<tr><td>21552</td><td>가드</td><td><code>SRM_Machine_State &lt; SRM_MACHINE_MANUAL</code> 이면 return</td></tr>
+<tr><td><b>21554~21788</b></td><td><b>s_Init == 0 : 1회 초기화</b></td><td></td></tr>
+<tr><td>&nbsp;&nbsp;21563~21716</td><td>Bay/Level 시작·끝 인덱스 탐색</td><td>우/좌 × Bay/Level × 시작/끝 = <b>8개 루프</b></td></tr>
+<tr><td>&nbsp;&nbsp;21722~21786</td><td>스테이션표 구성·복사</td><td>하드코딩표를 <code>m_pgmEnv.Station_Point_L/R</code> 로 memcpy</td></tr>
+<tr><td><b>21790~22050</b></td><td><b>else : 주기(100ms) 판정</b></td><td></td></tr>
+<tr><td>&nbsp;&nbsp;21795~21808</td><td>범위 밖 처리</td><td>주행 Start−200 ~ End+200 밖이면 위치 정보 전부 0</td></tr>
+<tr><td>&nbsp;&nbsp;21810~21896</td><td>좌측 랙 판정</td><td><code>Move_PosFlag</code> 가 FORK1_L / FORK2_L / NONE</td></tr>
+<tr><td>&nbsp;&nbsp;21897~21988</td><td>우측 랙 판정</td><td>그 외</td></tr>
+<tr><td>&nbsp;&nbsp;21990~22023</td><td>스테이션 위 보정</td><td>인접 랙 Bay/Level 로 채움</td></tr>
+<tr><td>22049</td><td>후처리</td><td><code>Check_Travel_Hoist_Position_State()</code> — 정위치 비트</td></tr>
+</table>
+
+<h2>3. 핵심 개념</h2>
+<h3>3-1. PosSeq : 모든 기준점을 정렬한 "자 눈금"</h3>
+<p>파라미터 적용 시 <code>dev_SRM.c</code> 10870행 부근 함수가 <code>m_pgmEnv.PosSeq_X_Left/Right, PosSeq_Y_Left/Right</code> 를 만듭니다.</p>
+<div class="flow">주행(X) 눈금 =  { StartPos, Bay1 ... BayN, 스테이션 TravPos들, EndPos }  → 오름차순 정렬 → 중복 제거
+승강(Y) 눈금 =  { StartPos, Lv1 ... LvM, EndPos }                                → 정렬 → 중복 제거
+인덱스는 1 부터 사용 ([0] 비움).  좌/우 랙(ForkDepth 부호) 별로 따로 보유.
+
+예) PosSeq_X_Right = [ -, 100, 500, 1000, 1500, ... ]
+    Bay1 = 500 → s_Bay_Start_R = 2</div>
+
+<h3>3-2. 이진탐색 = "가장 가까운 눈금 인덱스"</h3>
+<pre>
+<span class="ln">11310 </span>nPoint_Diff_0 = (PosSeq_X_Right[mid + 1] - PosSeq_X_Right[mid]) &gt;&gt; 1;
+<span class="ln">11311 </span>nPoint_Diff_1 = (PosSeq_X_Right[mid] - PosSeq_X_Right[mid - 1]) &gt;&gt; 1;
+<span class="ln">11314 </span>nPoint_upper = PosSeq_X_Right[mid] + nPoint_Diff_0;      <span class="cm">// 이웃과의 중간점까지가 이 눈금의 영역</span>
+<span class="ln">11315 </span>nPoint_lower = PosSeq_X_Right[mid] - nPoint_Diff_1;
+</pre>
+<p>결과 <code>Pos_X_*</code>, <code>Pos_Y_*</code> 는 "가장 가까운 눈금 번호"입니다. 정확한 <b>정위치(허용오차+히스테리시스)</b> 판정은 마지막의 <code>Check_Travel_Hoist_Position_State()</code> 가 따로 합니다.</p>
+
+<h2>4. 초기화 구간 (s_Init == 0)</h2>
+<h3>4-1. Bay / Level 시작 인덱스 찾기</h3>
+<pre>
+<span class="ln">21563 </span>for (i = 0; i &lt; PosSeqCnt_X_Right; i++)
+<span class="ln">21565 </span>    for (j = 0; j &lt; BayCount; j++)
+<span class="ln">21567 </span>        if (PosSeq_X_Right[i] == CellConfig_Right.BayPos[j]) { s_Bay_Start_R = i; break; }
+<span class="ln">21573 </span>    if (s_Bay_Start_R != 0) { m_pgmEnv.InPos_Start_X_Right = s_Bay_Start_R; break; }
+</pre>
+<p>눈금에서 처음 Bay 좌표와 일치하는 인덱스 = Bay 1 의 인덱스. 끝 인덱스는 역방향 탐색. 결과는 <code>m_pgmEnv.InPos_Start/End_*</code> 로도 저장되어 이진탐색 범위가 됩니다.</p>
+
+<h3>4-2. 스테이션표 (Site 17 은 하드코딩)</h3>
+<pre>
+<span class="ln">21500 </span><span class="cm">// { 주행 위치 번호, 승강 시작 번호, 승강 끝 번호, 스테이션 번호 }</span>
+<span class="ln">21501 </span>INT08U nDef_Station_Point_L[10][4] = { {10, 2, 3, 5}, ... };
+<span class="ln">21508 </span>INT08U nDef_Station_Point_R[10][4] = { {1, 2, 2, 1}, {3, 2, 2, 2}, {5, 2, 2, 3}, {7, 2, 2, 4}, {10, 2, 3, 6}, ... };
+</pre>
+<table>
+<tr><th>측</th><th>PosSeq_X 인덱스</th><th>PosSeq_Y 인덱스 범위</th><th>스테이션</th></tr>
+<tr><td>Right</td><td>1</td><td>2 ~ 2</td><td>1</td></tr>
+<tr><td>Right</td><td>3</td><td>2 ~ 2</td><td>2</td></tr>
+<tr><td>Right</td><td>5</td><td>2 ~ 2</td><td>3</td></tr>
+<tr><td>Right</td><td>7</td><td>2 ~ 2</td><td>4</td></tr>
+<tr><td>Right</td><td>10</td><td>2 ~ 3</td><td>6</td></tr>
+<tr><td>Left</td><td>10</td><td>2 ~ 3</td><td>5</td></tr>
+</table>
+<p>구성 규칙(21722~21776): <code>StationSet[i].ForkDepth &gt; 0</code> 인 스테이션 개수만큼 Right 표의 <b>앞쪽 행부터 순서대로</b>, <code>ForkDepth &lt; 0</code> 이면 Left 표의 앞쪽 행부터 <code>s_Station_Point_*</code> 로 가져옵니다. 즉 "i 번째 Right 스테이션 = Right 표의 i 번째 행" 이라는 <b>순서 가정</b>에 의존합니다.</p>
+
+<h2>5. 주기 판정 구간 (100ms)</h2>
+<div class="flow">① Trav/Lift 현재값 읽기 (m_St.Inv_St[].Current_Pos)
+② 주행이 ManualDrive Start-200 ~ End+200 밖 → St/Bay/Level/Row = 0
+③ Move_PosFlag 로 좌/우 결정
+     FORK1_L, FORK2_L, NONE → Left     그 외 → Right
+④ Pos_X = 이진탐색(주행), Pos_Y = 이진탐색(승강)
+⑤ 스테이션표 순회: Pos_X == [0] 이고 [1] ≤ Pos_Y ≤ [2] → nCurrent_Station_No = [3]
+⑥ Bay   = (Pos_X == BayStart) ? 1 : Pos_X - BayStart + 1   (BayCount 로 clamp)
+   Level = (Pos_Y ≥ LvStart) ? Pos_Y - LvStart + 1 : 1       (Bay 가 0 이면 Level 도 0)
+⑦ Row_ID: Left = 1,  Right = Single deep 2 / 그 외 4   (Row_ID 가 0 일 때만 최초 설정)
+⑧ St_No &gt; 0 인데 Bay/Level = 0 이면 인접 랙 Bay/Level 로 채움 (Left → Row 1, Right → Row 4)
+⑨ Check_Travel_Hoist_Position_State() : 정위치 비트(Trav_Left/Right 등) 판정</div>
+
+<h3>계산 예시</h3>
+<p>Right 랙, <code>PosSeq_X_Right = [-, 100, 500, 1000, 1500, ...]</code>, Bay1 = 500 → <code>s_Bay_Start_R = 2</code>. 현재 주행값 1480 → 이진탐색 결과 <code>Pos_X_Right = 4</code>(1500 에 가까움) → <code>Bay = 4 − 2 + 1 = <b>3</b></code>.</p>
+
+<h2>6. 현장별 함수 크기 (현재 Debug ELF 기준)</h2>
+<table>
+<tr><th>함수</th><th>크기(byte)</th></tr>
+<tr><td>Site_5</td><td>6,832</td></tr>
+<tr><td>Site_8</td><td>3,412</td></tr>
+<tr><td>Site_9</td><td>3,528</td></tr>
+<tr><td>Site_10</td><td>3,972</td></tr>
+<tr><td>Site_11</td><td>4,508</td></tr>
+<tr><td>Site_12</td><td>3,800</td></tr>
+<tr><td>Site_13</td><td>3,700</td></tr>
+<tr><td>Site_15</td><td>4,420</td></tr>
+<tr><td>Site_16</td><td>3,924</td></tr>
+<tr><td><b>Site_17</b></td><td><b>3,776</b></td></tr>
+<tr><td><b>합계 (Blank 16B 제외)</b></td><td><b>약 41,872 byte (≈ 41 KB)</b></td></tr>
+</table>
+<p>같은 이름의 틀이 10벌 링크되어 있습니다(실행 시에는 한 벌만 사용). 펌웨어 전체 text+data ≈ 709,627 byte, 앱 FLASH 영역 960 KB (<code>STM32F767ZGTX_FLASH.ld</code>: ORIGIN 0x8010000, LENGTH 960K).</p>
+
+<h2>7. 코드에서 걸리는 점</h2>
+<div class="bad"><b>① s_Init 가 TotalUseCnt 조건 안에서만 1 이 됨 (21722, 21777)</b><br>
+스테이션이 0개로 설정되면 초기화가 끝나지 않아 <b>주기 판정(else)에 영원히 진입하지 못함</b> → 위치 정보 갱신 안 됨. (Site 8 은 <code>s_Set_Station_Cnt == s_Station_Cnt</code> 일 때 s_Init=1)</div>
+<div class="warn"><b>② 인덱스 하드코딩표의 취약성</b><br>
+<code>{10, 2, 3, 5}</code> 는 "PosSeq 정렬 배열의 10 번 눈금". Bay 수·Bay 좌표·스테이션 좌표가 바뀌거나, 스테이션 좌표가 Bay 좌표와 우연히 같아져 <b>중복 제거</b>로 눈금이 합쳐지면 인덱스가 어긋나는데 <b>알람이나 경고가 없음</b>.</div>
+<div class="warn"><b>③ 초기화가 1회성</b><br>
+<code>s_Bay_Start_*</code>, <code>s_Lv_*</code> 와 <code>s_Init</code> 가 <code>static</code> 이라 파라미터가 바뀌어도 재계산되지 않는 것으로 보임(재부팅 필요 가능성). <code>PosSeq</code> 배열 자체는 파라미터 적용 시 재생성되므로 <b>둘이 어긋날 수 있음</b>.</div>
+<ul>
+<li><b>죽은 변수</b>: <code>nSRM_No</code>, <code>nStation_Travel_Pos</code>, <code>nStation_Dir</code>, <code>nReadOffset</code>, <code>nDef_Trav_InPos_Offset</code>, <code>nTravInPosition_upper</code> 등 선언만 있고 사용 안 함 (Site 8 의 코드 복사 흔적).</li>
+<li><b>중복 분기</b>: <code>if (SINGLE_DEEP) Row_ID=1; else Row_ID=1;</code> (21885~21892, 21998~22006). Right 스테이션 보정은 Single deep 이어도 Row 4 (22012~22019) 인데 일반 구간은 Single deep 이면 Row 2 → <b>값 불일치 가능</b>.</li>
+<li><b>항상 참 조건</b>: <code>if (1 /*nCurrent_Station_No == 0*/)</code> — 스테이션 위에서도 Bay/Level 을 계산하도록 일부러 열어 둔 흔적.</li>
+<li><b>끝 인덱스 탐색의 <code>i &gt; 0</code>, <code>j &gt; 0</code></b>: <code>BayCount == 1</code> 이면 끝 인덱스를 못 찾을 수 있음.</li>
+<li><b>스테이션 위 Bay/Level 보정이 필요한 이유(추정)</b>: <code>Check_Travel_Hoist_Position_State</code> (14958~14986) 는 스테이션 위일 때 Row/Bay/Level 을 0 으로 지우는데, TP2 의 지정 Group_ID 목록(GT_LOT1~4, PCR_MOLD)에만 해당하고 TBR_SIDEWALL 은 <code>NOP</code> 분기. 그래서 이 현장은 스테이션 위에서도 Bay/Level/Row 가 유지됨.</li>
+</ul>
+
+<h2>8. 요약 흐름</h2>
+<div class="flow">[부팅 후 1회] PosSeq 에서 Bay1 / Lv1 / 마지막 인덱스 확인 + 스테이션 인덱스표 구성
+[100ms 주기] Trav/Lift 현재값 → 이진탐색으로 가장 가까운 PosSeq 인덱스
+            → (좌/우 선택) → Bay = idx − Bay1idx + 1, Level 동일
+            → 스테이션표 매칭 → m_St.PosFork1 { St_No, Bay_No, Level_No, Row_ID }
+            → Check_Travel_Hoist_Position_State() 로 정위치 비트 판정</div>
+
+<div class="nav"><a href="index.html">← 목차</a> · <a href="04_하드코딩_설계검토.html">하드코딩 설계검토 →</a></div>
+</body></html>

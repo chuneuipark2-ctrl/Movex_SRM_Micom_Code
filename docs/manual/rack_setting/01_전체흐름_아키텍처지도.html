@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>01. 랙 설정 전체 흐름 · 아키텍처 지도</title>
+<link rel="stylesheet" href="style.css"></head><body>
+<div class="nav">
+  <a href="index.html">← 전체 목차</a>
+  <span>01 / 10장</span>
+  <a href="02_Vexi_TML프로토콜_패킷해부.html">02. Vexi TML 패킷 해부 →</a>
+</div>
+
+<h1>01. 랙 설정 전체 흐름 · 아키텍처 지도</h1>
+<p class="meta">대상 프로젝트: <code>MX_SRM_App_Ver_4.4_260507</code> · 읽기 전용 코드 분석 (<code>Core/**</code> 무수정) · 줄번호는 현재 소스 기준</p>
+
+<div class="note"><b>이 장의 목표</b><br>
+Vexi(PC 셋업 툴)에서 입력한 <b>랙(Rack)·셀(Cell)·셀 오프셋(Cell Offset)·스테이션(Station)·금지랙(Prohibit)·특수랙(Special)</b> 데이터가 어떤 통신 경로를 타고 외부 Flash와 RAM 구조체에 저장되며, 어떤 변환 배열(<code>PosSeq</code>, <code>Station_Point</code>)을 거쳐 실제 스태커 크레인의 <b>위치 판정·목표 산출·포크 인터록·수동 운전·소프트리밋</b>을 지배하는지 전체 지도를 그립니다.</div>
+
+<h2>1. 데이터 생애주기 5단계 파이프라인</h2>
+<div class="flow">[1단계: Vexi 설정 입력 (Setup 모드 전용)]
+   PC(Vexi) ──(UDP / UART3, TML 프로토콜 0x94~0xA0)──► com_tml.c : rxDataAnalysis()
+      ├─ 0x95 rxCellEnvSet()          : BayCount, LvCount + 좌/우 BayPos[], LvPos[] 검증
+      ├─ 0x97 rxCell_Offset_EnvSet()  : 최대 32,768셀 개별 보정치(8B) 분할 수신 + 비트맵 갱신
+      ├─ 0x99 rxStationEnvSet()       : 최대 50개 스테이션 좌표·포크깊이·상하오프셋·인터록 검증
+      ├─ 0x9D rxProhibitRackEnvSet()  : 최대 100개 금지랙 조건 검증
+      ├─ 0x9F rxSpecialRackEnvSet()   : 최대 100개 특수랙(화물타입 매칭) 저장
+      └─ 0xA0 rxRackEnvInitializeSet(): 영역별 초기화 후 controlCpuReset() 재부팅
+
+[2단계: 비휘발성 영속화 (SRM_Parameter.c ↔ SST26 2MB SPI Flash)]
+   검증 통과 시 CRC16 계산 + Init 매직코드("Rack","Cell","Offs",...) 기록 후 SPI Flash 저장
+      ├─ EXT_RACK_ENV0 (0x001000, 4KB)   ──► RAM 미러: m_ExtSEnv0 (RackConfig + CellConfig_Left/Right)
+      ├─ EXT_RACK_ENV1 (0x002000, 4KB)   ──► RAM 미러: m_ExtSEnv1 (ProhibitRack + SpecialRack + StationEnv)
+      ├─ USEFLAG       (0x004000, 4KB)   ──► RAM 미러: m_pgmEnv.CellOffsetUseFlag[4096] (32,768 bit)
+      └─ CELL_OFFSET   (0x005000, 256KB) ──► 온디맨드 SPI Read: Read_CellOffset_Bay_Lv(Bay, Lv, &buf)
+   ※ 구동 관련 공통 오프셋(LevelUpOffset/LevelDnOffset, ManualDrive, ForkPosDepth)은 m_ExtSEnv2(0x003000)에 저장
+
+[3단계: 런타임 기준 눈금 생성 — dev_SRM.c : Create_Reference_Position()]
+   호출 시점: ① 부팅(main.c:397)  ② 0x95 셀 저장 직후(com_tml.c:3849)  ③ 0x99 스테이션 저장 직후(com_tml.c:4106)
+      입력: ManualDrive.StartPos + CellConfig.BayPos[] + StationSet[].TravPos + ManualDrive.EndPos
+      처리: 버블정렬(오름차순) → 인접 중복값 제거 → 인덱스 1부터 채움([0]=0 비움)
+      출력: m_pgmEnv.PosSeq_X_Left[310], PosSeq_X_Right[310] (개수: PosSeqCnt_X_*)
+            m_pgmEnv.PosSeq_Y_Left[180], PosSeq_Y_Right[180] (※ Y에는 Station LiftPos 미포함!)
+
+[4단계: 부팅 1회 현장 바인딩 + 인덱스 역추적 — Check_Trav_Lift_Postion_State_Proc()]
+   ProjectNo + Group_ID 문자열 비교 → 함수 포인터 s_fpPosition = Check_Trav_Lift_Position_No_Site_N
+      · s_Init == 0 (최초 1회): PosSeq에서 Bay1/끝, Lv1/끝 인덱스(s_Bay_Start_*, s_Lv_Start_*) 역탐색
+                                + 스테이션 인덱스표 s_Station_Point_L/R[10][4] 구성(자동 또는 하드코딩)
+      · s_Init == 1 (주기 10ms~100ms):
+            인버터 현재좌표(Current_Pos) → 이진탐색(Pos_X, Pos_Y) → St_No, Bay_No, Level_No, Row_ID 산출
+            → Check_Travel_Hoist_Position_State() 호출 → 정위치 비트(Trav_*, LiftUp_*, LiftDown_*) 확정
+
+[5단계: 스태커 크레인 5대 제어 로직에서 소비]
+   ① 작업 지령 게이트  : CheckCmdCellPosition / Check_Order_Prohibit_Rack / Check_Order_Special_Rack
+   ② 자동운전 목표산출 : SRM_Fork_Work_Cmd → Get_Cell_Position_Add_Offset / get_station_position
+   ③ 포크 진출 인터록  : s_fpForkEnable → Check_Fork_Out_Enable_State(_1/_2) → ForkOut_Left/Right_OK
+   ④ 수동 스텝 운전    : Ctr_Trav_Manual_Pos_Site_* / Ctr_Lift_Manual_Pos_Site_* (다음/이전 베이·레벨)
+   ⑤ 소프트리밋 감시   : PosSeq 시작/끝 + LevelUp/DnOffset 기반 상·하한 검사 + 오토티칭 리밋</div>
+
+<h2>2. 랙 데이터 6종 한눈 요약표</h2>
+<table>
+<tr><th>구분</th><th>TML(조회/설정)</th><th>RAM 전역 구조체</th><th>Flash 주소(크기)</th><th>핵심 내용</th></tr>
+<tr><td><b>① 랙 기본구성</b><br>(RackConfig)</td><td>구 0x92/0x93 삭제됨<br>→ <b>0x95에 통합</b></td><td><code>m_ExtSEnv0.RackConfig</code><br>(217 B)</td><td><code>0x001000</code> 내<br>(Env0 4KB)</td><td><code>BayCount</code>(≤256), <code>LvCount</code>(≤128).<br><span class="tag o">주의</span> 내부의 <code>RowDepth[4]</code>, <code>LevelUp/DnOffset</code>은 구버전 잔재(런타임 미사용)</td></tr>
+<tr><td><b>② 셀 기준좌표</b><br>(CellConfig)</td><td><code>0x94 / 0x95</code><br><code>TY_CELL_ENV_*</code></td><td><code>m_ExtSEnv0.CellConfig_Left</code><br><code>m_ExtSEnv0.CellConfig_Right</code><br>(각 1,536 B)</td><td><code>0x001000</code> 내<br>(Env0 4KB)</td><td>좌측·우측 독립 보유.<br><code>BayPos[256]</code>(INT32U, mm), <code>LvPos[128]</code>(INT32U, mm).<br>1차원 축 기준값(열 대표 X, 단 대표 Y)</td></tr>
+<tr><td><b>③ 셀 개별오프셋</b><br>(CellOffset)</td><td><code>0x96 / 0x97</code><br><code>TY_CELL_OFFSET_*</code></td><td>RAM 전체 미상주!<br>사용비트만 <code>m_pgmEnv.CellOffsetUseFlag[4096]</code></td><td>비트맵 <code>0x004000</code>(4KB)<br>본체 <code>0x005000</code>(256KB)</td><td><code>(Bay, Lv)</code> 2차원 셀마다 좌/우 주행·승강·포크 미세 보정치(<code>INT08S</code> × 6축, 셀당 8B × 32,768 = 256KB). 오토티칭/수동보정 결과 저장소</td></tr>
+<tr><td><b>④ 스테이션</b><br>(StationEnv)</td><td><code>0x98 / 0x99</code><br><code>TY_STATION_ENV_*</code></td><td><code>m_ExtSEnv1.StationEnv</code><br>(1,018 B)</td><td><code>0x002000</code> 내<br>(Env1 4KB)</td><td><code>TotalUseCnt</code>(≤50), <code>StationSet[50]</code>: 입/출고 타입, 화물타입, <code>InPosition(TravPos, LiftPos)</code>, <code>ForkDepth</code>(음수=좌, 양수=우), 개별 <code>LevelUp/DnOffset</code>, 인터록 번호</td></tr>
+<tr><td><b>⑤ 금지랙</b><br>(ProhibitRack)</td><td><code>0x9C / 0x9D</code><br><code>TY_PROHIBIT_RACK_*</code></td><td><code>m_ExtSEnv1.ProhibitRack</code><br>(1,018 B)</td><td><code>0x002000</code> 내<br>(Env1 4KB)</td><td>최대 100건. <code>(Row_Apply, Bay_No, Lv_No)</code> 조합으로 특정 셀·열 전체(Lv=0)·단 전체(Bay=0) 진입 차단</td></tr>
+<tr><td><b>⑥ 특수랙</b><br>(SpecialRack)</td><td><code>0x9E / 0x9F</code><br><code>TY_SPECIAL_RACK_*</code></td><td><code>m_ExtSEnv1.SpecialRack</code><br>(1,018 B)</td><td><code>0x002000</code> 내<br>(Env1 4KB)</td><td>최대 100건. 지정 셀(Row 비트마스크, Bay, Lv)에 허용된 <code>Goods_Type</code> 비트마스크만 입출고 허용</td></tr>
+</table>
+
+<h2>3. 보조로 함께 묶여 돌아가는 구동 파라미터 (m_ExtSEnv2 &amp; m_ExtSEnv)</h2>
+<p>랙 데이터만으로 크레인이 움직이지 않습니다. 아래 4가지 설정이 랙 좌표와 결합되어야 최종 목표 좌표와 판정 대역이 완성됩니다 (<span class="tag">사실</span>).</p>
+<table>
+<tr><th>전역 필드</th><th>역할</th><th>결합 방식</th></tr>
+<tr><td><code>m_ExtSEnv.Machine.mType.Fork_Type</code></td><td>싱글딥(<code>1</code>) vs 더블딥 2Pos(<code>2</code>)/3Pos(<code>3</code>)</td><td><code>Row_ID</code> 유효 범위(1~2 vs 1~4) 및 좌/우 매핑 결정:<br>싱글딥: Row1=좌, Row2=우 / 더블딥: Row1·2=좌, Row3·4=우</td></tr>
+<tr><td><code>m_ExtSEnv2.TravDrive.ManualDrive</code><br><code>m_ExtSEnv2.LiftDrive.ManualDrive</code></td><td>수동운전 최소·최대 위치 (<code>StartPos, EndPos</code>)</td><td>① 0x95/0x99 수신 시 셀·스테이션 좌표 허용 범위 게이트<br>② <code>PosSeq</code> 배열의 양 끝 경계점(인덱스 1과 마지막)<br>③ <code>SRM_Fork_Work_Cmd</code> 최종 목표 범위 검사</td></tr>
+<tr><td><code>m_ExtSEnv2.LiftDrive.LevelUpOffset</code><br><code>m_ExtSEnv2.LiftDrive.LevelDnOffset</code></td><td>랙 공통 승강 상위치(+20~+255, 기본 +80mm) / 하위치(-128~-20, 기본 -30mm)</td><td>셀 정위치(<code>LvPos + Lift_Offset</code>)에 더해져 적재 도착 높이(하위치)·이재 도착 높이(상위치)·정위치 비트를 결정</td></tr>
+<tr><td><code>m_ExtSEnv2.Trav/LiftDrive.InPos_Tolerance</code><br><code>InPos_Hysteresis</code></td><td>정위치 허용오차 및 채터링 방지 히스테리시스</td><td>정위치 진입은 <code>±Tolerance</code>, 이미 켜진 비트 유지는 <code>±(Tolerance + Hysteresis)</code></td></tr>
+<tr><td><code>m_ExtSEnv2.ForkDrive.ForkPosDepth</code></td><td>포크 스트로크 깊이 (<code>mFEL, mFHL, mFHR, mFER</code>)</td><td>랙 셀 적재/이재 시 Row별 포크 목표 깊이 + <code>CellOffset.Fork_Left/Right</code> 가산</td></tr>
+</table>
+
+<h2>4. 소스 파일별 책임 분담</h2>
+<table>
+<tr><th>파일</th><th>랙 설정 관련 핵심 함수</th><th>줄번호 대역</th></tr>
+<tr><td><code>Core/Inc/com_tml.h</code></td><td>TML 명령 코드 매크로 (<code>0x92~0xA0</code>)</td><td>75 ~ 95</td></tr>
+<tr><td><code>Core/Inc/FlashSST26.h</code></td><td>외부 SPI Flash 파티션 주소 매크로 (<code>EXT_RACK_ENV0/1</code>, <code>EXT_CELL_OFFSET_*</code>)</td><td>355 ~ 390</td></tr>
+<tr><td><code>Core/Inc/User_Define.h</code></td><td><code>RackConfigSTR</code>, <code>CellConfigSTR</code>, <code>CellOffsetSTR</code>, <code>StationSetupSTR</code>, <code>ProhibitRackSTR</code>, <code>SpecialRackSTR</code>, <code>ExtFlashSEnv0/1/2</code></td><td>1255 ~ 1445,<br>2850 ~ 2908</td></tr>
+<tr><td><code>Core/Src/com_tml.c</code></td><td><code>rxCellEnvReq/Set</code>, <code>rxStationEnvReq/Set</code>, <code>rxProhibitRackEnvReq/Set</code>, <code>rxSpecialRackEnvReq/Set</code>, <code>rxRackEnvInitializeSet</code>, <code>rxCell_Offset_EnvReq/Set</code></td><td>3329 ~ 4680,<br>6300 ~ 6385</td></tr>
+<tr><td><code>Core/Src/SRM_Parameter.c</code></td><td><code>Rack_Config_Init/Set/Clear/Check</code>, <code>Cell_Config_Init/Set_1/Clear/Check</code>, <code>Station_Config_Init/Set/Clear/Check</code>, <code>Prohibit/Special</code>, <code>CellOffset_*</code> 전체</td><td>590 ~ 2030</td></tr>
+<tr><td><code>Core/Src/main.c</code></td><td>부팅 시 Flash 로드 및 검증 순서 → <code>Create_Reference_Position()</code> 호출</td><td>363 ~ 400</td></tr>
+<tr><td><code>Core/Src/dev_SRM.c</code></td><td><code>Create_Reference_Position</code> &amp; 이진탐색 8종 (10869~11620)<br><code>Check_Fork_Out_Enable_State*</code> (11762~14700)<br><code>Check_Travel_Hoist_Position_State</code> (14926~15460)<br><code>Check_Trav_Lift_Position_No_Site_5~17</code> &amp; <code>_Proc</code> (15656~22196)<br><code>Ctr_Trav/Lift_Manual_Pos_Site_*</code> (22211~29650)<br><code>get_station_position / Get_Cell_Position_Add_Offset</code> (45286~45500)<br><code>SRM_Fork_Work_Cmd</code> (46003~46845)<br><code>CheckCmdCellPosition / Prohibit / Special</code> (50645~51600)</td><td>10869 ~ 51600</td></tr>
+</table>
+
+<div class="warn"><b>임베디드 관점 핵심 포인트 2가지</b><br>
+1. <b>Setup 모드 강제 이유</b>: 모든 <code>Set</code> 명령은 <code>m_St.SRM_Mode.Bit.Setup == 1</code>이 아니면 에러코드 <code>10</code>을 반환하고 거부합니다. 외부 SPI Flash 섹터 소거(4KB Erase)·쓰기가 수십 ms 동안 메인 루프를 블로킹하여 자동/수동 운전 중 인버터 Modbus TCP 소켓 타임아웃 알람을 유발할 수 있기 때문입니다(<code>com_tml.c:5040</code> 주석 명시).<br>
+2. <b>RAM 절약 설계</b>: <code>ExtFlashSEnv0</code>(4KB)와 <code>ExtFlashSEnv1</code>(4KB)은 통째로 MCU 내부 SRAM에 상주하지만, 256KB짜리 <code>CellOffset</code>은 STM32F767 내부 RAM(512KB)의 절반을 차지하므로 상주시키지 않고 <b>4KB 사용 유무 비트맵만 RAM에 올린 뒤 필요할 때만 SPI로 8바이트씩 읽어 옵니다.</b></div>
+
+<div class="nav">
+  <a href="index.html">← 전체 목차</a>
+  <span>01 / 10장</span>
+  <a href="02_Vexi_TML프로토콜_패킷해부.html">02. Vexi TML 패킷 해부 →</a>
+</div>
+</body></html>

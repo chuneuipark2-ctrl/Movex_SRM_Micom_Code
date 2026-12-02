@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>Set_All_Profile_Scurve / OperateTime 분석</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+<div class="nav"><a href="index.html">← 목차</a></div>
+<h1>Set_All_Profile_Scurve() — <code>OperateTime</code> 은 어떻게 계산되는가</h1>
+<p class="meta">대상: <code>Core/Src/dev_SRM.c</code> 37727행 부근 · 함수 크기(ELF): 0x1A70 = 6,768 byte · 분석일 2026-12-01 · 원본 코드 수정 없음(읽기 전용 분석)</p>
+
+<div class="note"><b>한 줄 요약</b><br>
+<code>m_pgmEnv.Profile[nInv].OperateTime = t[7] * 1000;</code> 은 S-커브(7구간) 프로파일의 <b>총 이동시간(ms)</b> 입니다.<br>
+<code>t[7]</code> 은 감속 저크가 끝나는 <b>누적 시간(초)</b> 이고, ×1000 으로 ms 로 바꿉니다.</div>
+
+<h2>1. 이 값이 만들어지는 곳</h2>
+<table>
+<tr><th>함수</th><th>행</th><th>역할</th></tr>
+<tr><td><code>Set_All_Profile_Scurve</code></td><td>37727 / 대입 37944</td><td>시작→목표 전체 프로파일 생성 (Trav / Hoist / Fork1 공용)</td></tr>
+<tr><td><code>Set_Decelation_Stop_Scurve</code></td><td>38077 / 대입 38214</td><td>감속 정지 재계획 시 같은 식으로 재계산</td></tr>
+<tr><td><code>Set_Decelation_Move_Scurve</code></td><td>38338 / 대입 38463</td><td>감속 이동 재계획 시 같은 식으로 재계산</td></tr>
+</table>
+
+<h2>2. 입력값과 단위 변환</h2>
+<pre>
+<span class="ln">37752 </span>velocity = ((double)m_ExtSEnv2.TravDrive.Vel[vel_type].Spd * 1000) / 60;  <span class="cm">// m/min  -> mm/s</span>
+<span class="ln">37753 </span>acc      = (double)m_ExtSEnv2.TravDrive.Vel[vel_type].Acc;                <span class="cm">// mm/s^2</span>
+<span class="ln">37754 </span>dec      = (double)m_ExtSEnv2.TravDrive.Vel[vel_type].Dec;                <span class="cm">// mm/s^2</span>
+<span class="ln">37755 </span>ajt      = (double)m_ExtSEnv2.TravDrive.Vel[vel_type].Jerk * 0.001;       <span class="cm">// ms -> s</span>
+<span class="ln">37756 </span>djt      = (double)m_ExtSEnv2.TravDrive.Vel[vel_type].Jerk * 0.001;       <span class="cm">// ms -> s</span>
+</pre>
+<table>
+<tr><th>변수</th><th>의미</th><th>단위</th></tr>
+<tr><td><code>velocity</code></td><td>목표(최고) 속도</td><td>mm/s</td></tr>
+<tr><td><code>acc / dec</code></td><td>가속도 / 감속도</td><td>mm/s²</td></tr>
+<tr><td><code>ajt / djt</code></td><td>가속 저크시간 / 감속 저크시간 (코드에서는 같은 Jerk 값 사용)</td><td>s</td></tr>
+<tr><td><code>position</code></td><td>이동거리 = |목표 − 시작|</td><td>mm</td></tr>
+</table>
+
+<h2>3. 7구간 S-커브와 t[] (누적 시간)</h2>
+<pre>
+<span class="ln">37913 </span>t[0] = 0;
+<span class="ln">37914 </span>t[1] = t[0] + ajt;   <span class="cm">// 가속 저크 (가속도 0 → acc)</span>
+<span class="ln">37915 </span>t[2] = t[1] + alt;   <span class="cm">// 등가속</span>
+<span class="ln">37916 </span>t[3] = t[2] + ajt;   <span class="cm">// 가속 저크 종료 (acc → 0)</span>
+<span class="ln">37917 </span>t[4] = t[3] + ct;    <span class="cm">// 정속</span>
+<span class="ln">37918 </span>t[5] = t[4] + djt;   <span class="cm">// 감속 저크</span>
+<span class="ln">37919 </span>t[6] = t[5] + dlt;   <span class="cm">// 등감속</span>
+<span class="ln">37920 </span>t[7] = t[6] + djt;   <span class="cm">// 감속 저크 종료 → 정지</span>
+<span class="ln">37944 </span>m_pgmEnv.Profile[nInv].OperateTime = t[7] * 1000;
+</pre>
+<div class="flow">속도
+ ^        t3        t4
+ |       ___________
+ |      /           \
+ |     /             \
+ |  __/               \__
+ +-----------------------------------> 시간
+   t0 t1   t2  t3     t4 t5  t6  t7
+   [저크][등가속][저크][정속][저크][등감속][저크]
+
+총 시간 T = 2·ajt + alt + ct + dlt + 2·djt   (ajt = djt = jt 이면  T = 4·jt + alt + ct + dlt)</div>
+
+<h2>4. 각 구간 길이를 구하는 방법</h2>
+<h3>4-1. 가속/감속 직선 구간 (alt, dlt)</h3>
+<pre>
+<span class="ln">37800 </span>ajv = acc * ajt / 2;                  <span class="cm">// 저크 구간 한 번에서 얻는 속도</span>
+<span class="ln">37801 </span>if (velocity &lt; (2 * ajv))
+<span class="ln">37802 </span>{
+<span class="ln">37803 </span>    alt = 0;
+<span class="ln">37804 </span>    ajt = velocity / acc;              <span class="cm">// 목표속도가 낮으면 저크 시간을 줄임(삼각형 가속)</span>
+<span class="ln">37805 </span>    ajv = acc * ajt / 2;
+<span class="ln">37806 </span>}
+<span class="ln">37807 </span>else
+<span class="ln">37808 </span>    alt = (velocity - (2 * ajv)) / acc;
+</pre>
+<p>가속 저크 2회(올라갈 때 + 내려올 때)가 만드는 속도를 빼고, 남은 속도를 등가속으로 채우는 시간이 <code>alt</code> 입니다. 감속(<code>dlt</code>)도 동일 구조입니다.</p>
+
+<h3>4-2. 가감속 중 이동거리</h3>
+<pre>move_acc = (ajv * alt) + (acc * alt * alt / 2) + ((velocity - ajv) * ajt) + (acc * ajt * ajt / 2);
+move_dec = (djv * dlt) + (dec * dlt * dlt / 2) + ((velocity - djv) * djt) + (dec * djt * djt / 2);</pre>
+
+<h3>4-3. 정속 시간 ct</h3>
+<pre>
+<span class="ln">37829 </span>if (position &gt;= move_acc_dec)
+<span class="ln">37830 </span>{
+<span class="ln">37831 </span>    ct = (position - move_acc_dec) / velocity;      <span class="cm">// 남는 거리 ÷ 속도</span>
+<span class="ln">37832 </span>}
+<span class="ln">37833 </span>else
+<span class="ln">37834 </span>{
+<span class="ln">37835 </span>    ct = 0; ... <span class="cm">// 이분법(bisection)으로 도달 가능한 최고 속도를 역산</span>
+<span class="ln">37840 </span>    for (i = 0; i &lt; 100; i++) {
+<span class="ln">37871 </span>        if ((move_acc_dec &gt;= (position - 10)) &amp;&amp; (move_acc_dec &lt;= (position + 10))) break;
+<span class="ln">      </span>        ... velocity = (min + max) / 2;   <span class="cm">// 부족하면 min 갱신, 넘치면 max 갱신</span>
+</pre>
+<div class="warn">거리가 짧아 목표 속도에 못 도달하면 <b>정속 구간이 없고(ct=0)</b>, <code>velocity</code> 를 이분법으로 줄여 <code>move_acc_dec ≈ position (±10)</code> 이 되는 속도를 찾습니다. 최대 100회 반복 후에도 못 찾으면 마지막 값 그대로 진행합니다.</div>
+
+<h2>5. 계산 예시</h2>
+<p>조건: Spd = 60 m/min, acc = dec = 1000 mm/s², Jerk = 100 ms, 이동거리 3000 mm</p>
+<table>
+<tr><th>단계</th><th>계산</th><th>결과</th></tr>
+<tr><td>velocity</td><td>60 × 1000 / 60</td><td>1000 mm/s</td></tr>
+<tr><td>jt</td><td>100 × 0.001</td><td>0.1 s</td></tr>
+<tr><td>ajv</td><td>1000 × 0.1 / 2</td><td>50 mm/s (1000 ≥ 100 이므로 정상 경로)</td></tr>
+<tr><td>alt = dlt</td><td>(1000 − 100) / 1000</td><td>0.9 s</td></tr>
+<tr><td>move_acc = move_dec</td><td>50×0.9 + 1000×0.81/2 + 950×0.1 + 1000×0.01/2</td><td>550 mm</td></tr>
+<tr><td>ct</td><td>(3000 − 1100) / 1000</td><td>1.9 s</td></tr>
+<tr><td>t[0..7]</td><td colspan="1">0, 0.1, 1.0, 1.1, 3.0, 3.1, 4.0, 4.1</td><td>t[7] = 4.1 s</td></tr>
+<tr><td><b>OperateTime</b></td><td>4.1 × 1000</td><td><b>4100 ms</b></td></tr>
+</table>
+<p>검산: 4·0.1 + 0.9 + 1.9 + 0.9 = 4.1 s ✓</p>
+
+<h2>6. OperateTime 을 쓰는 곳</h2>
+<table>
+<tr><th>사용처</th><th>행</th><th>용도</th></tr>
+<tr><td><code>Efficient_Drive_Function.c</code></td><td>263, 274</td>
+<td>주행 <code>t_Travel_ms = OperateTime + DEF_TRAV_MOVE_SYNCTIME_OFFSET(+20)</code><br>
+승강 <code>t_Lift_ms = OperateTime + DEF_LIFT_MOVE_SYNC_OFFSET(−20)</code> (0 미만이면 0으로 clamp)<br>
+→ 두 시간 차이가 50ms(<code>EFFI_EQUAL_TIME_EPS_MS</code>) 초과면 빠른 쪽을 나중에 출발시킴(Lead/Slave 시나리오)</td></tr>
+<tr><td><code>dev_SRM.c</code></td><td>59300, 59377</td><td><code>m_WorkData[].DrvData[].MoveTime_Profile</code> 에 저장 (작업 이동시간 기록)</td></tr>
+</table>
+
+<h2>7. 주의점</h2>
+<ul>
+<li><b>조기 return 시 OperateTime 이 갱신되지 않음</b>: 목표 = 시작이면 37785행 근처에서 return 하므로 이전 값이 남습니다. <code>Efficient_Drive_Function</code> 은 거리가 InPosition 초과일 때만 호출하므로 정상 경로에서는 문제 없음.</li>
+<li><b>단위 혼동 주의</b>: <code>t[]</code> 는 초(double), <code>OperateTime</code> 은 ms(INT32S).</li>
+<li><b>저크 시간 클램프</b>: 목표 속도가 낮으면 <code>ajt</code>/<code>djt</code> 가 줄어든 값으로 <code>t[]</code> 에 반영됩니다(설정 Jerk 값 그대로가 아님).</li>
+<li><b>이분법 허용오차 ±10</b>: 위치 단위(mm) 기준 ±10 안에서 멈추므로 짧은 거리에서는 OperateTime 이 이론값과 약간 다를 수 있음.</li>
+<li>이것은 <b>계산된 이상 시간</b>이지 실측 시간이 아닙니다. 인버터 응답, 통신 지연, 실제 정지 시점과 차이가 날 수 있어 Efficient 쪽에서 ±20ms 오프셋과 50ms 허용을 둡니다.</li>
+</ul>
+
+<div class="nav"><a href="index.html">← 목차</a></div>
+</body></html>

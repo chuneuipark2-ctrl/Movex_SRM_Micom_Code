@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>04. CellOffset 256KB 2차원 보정 구조와 비트맵 원리</title>
+<link rel="stylesheet" href="style.css"></head><body>
+<div class="nav">
+  <a href="03_외부Flash_메모리맵과_구조체.html">← 03. 외부 Flash 메모리맵</a>
+  <span>04 / 10장</span>
+  <a href="05_PosSeq_배열생성과_이진탐색.html">05. PosSeq 배열과 이진탐색 →</a>
+</div>
+
+<h1>04. CellOffset 256KB 2차원 보정 구조와 비트맵 원리</h1>
+<p class="meta">관련 소스: <code>Core/Inc/User_Define.h</code> (1322~1333행), <code>Core/Src/SRM_Parameter.c</code> (1366~2030행), <code>Core/Src/com_tml.c</code> (4365~4680행)</p>
+
+<div class="note"><b>기계설계 관점에서 왜 이 구조가 필요한가?</b><br>
+이론상 도면에서는 10번 베이의 주행 좌표는 1단이나 15단이나 똑같고(<code>BayPos[9]</code>), 5단의 승강 높이는 1번 베이나 50번 베이나 똑같습니다(<code>LvPos[4]</code>). 그래서 기본 좌표계(<code>CellConfig</code>)는 <b>X배열 1개 + Y배열 1개</b>로 끝납니다.<br>
+하지만 실제 현장에서는 <b>장스팬 랙 기둥의 수직도 편차, 바닥 침하, 빔 처짐</b> 때문에 <code>(10베이, 15단)</code>만 주행이 +12mm, 승강이 -8mm 틀어집니다. 이를 셀 하나하나마다 보정하기 위해 얹은 <b>2차원 미세 보정 테이블</b>이 <code>CellOffset</code>입니다.</div>
+
+<h2>1. 데이터 구조체 (CellOffsetSTR — 정확히 8 Byte)</h2>
+<pre><span class="ln">User_Define.h:1322</span>
+struct __attribute__((__packed__)) tagCellOffsetSTR
+{
+    INT08U  Bay_No;      <span class="cm">// ★ 주의: 0-based! (0 → Bay 1, 255 → Bay 256)</span>
+    INT08U  Lv_No;       <span class="cm">// ★ 주의: 0-based! (0 → Lv 1,  127 → Lv 128)</span>
+    INT08S  Trav_Left;   <span class="cm">// 좌측 랙 주행 오프셋 (-128 ~ +127 mm)</span>
+    INT08S  Lift_Left;   <span class="cm">// 좌측 랙 승강 오프셋 (-128 ~ +127 mm)</span>
+    INT08S  Fork_Left;   <span class="cm">// 좌측 랙 포크 깊이 오프셋 (-128 ~ +127 mm)</span>
+    INT08S  Trav_Right;  <span class="cm">// 우측 랙 주행 오프셋 (-128 ~ +127 mm)</span>
+    INT08S  Lift_Right;  <span class="cm">// 우측 랙 승강 오프셋 (-128 ~ +127 mm)</span>
+    INT08S  Fork_Right;  <span class="cm">// 우측 랙 포크 깊이 오프셋 (-128 ~ +127 mm)</span>
+};</pre>
+<div class="warn"><span class="tag r">0-based vs 1-based 혼동 주의!</span><br>
+크레인 내부 상태(<code>m_St.PosFork1.Bay_No</code>)와 지령(<code>CellPosSTR.Bay_ID</code>)은 <b>1부터 시작(1-based)</b>하지만, Flash에 저장된 <code>CellOffsetSTR.Bay_No / Lv_No</code>는 <b>0부터 시작(0-based)</b>합니다!<br>
+그래서 읽은 뒤 유효성 검사를 항상 <code>if ((nBay - 1 == nReadOffset.Bay_No) &amp;&amp; (nLv - 1 == nReadOffset.Lv_No))</code> 형태로 합니다 (<code>dev_SRM.c:45334</code>).</div>
+
+<h2>2. 256KB Flash 주소 계산 공식 (Direct Indexing)</h2>
+<p>탐색 없이 단 한 번의 곱셈·덧셈으로 <code>(Bay, Lv)</code>의 물리 주소를 바로 찾아갑니다 (<code>SRM_Parameter.c:1644~1684</code>).</p>
+<div class="flow">외부 Flash 시작주소 : EXT_CELL_OFFSET_ADDR_START = 0x005000
+Bay 1개당 할당 크기 : 128 Level × 8 Byte = 1,024 Byte (1 KB)
+4KB Flash 섹터 1개  : Bay 4개분 수용 (4 × 1,024B = 4,096B) → 총 64개 블록 = 256 Bay = 256 KB
+
+★ 공식 (1-based nBay, nLv 입력 시):
+   Addr = 0x005000 + 1024 * (nBay - 1) + 8 * (nLv - 1)
+
+예) Bay 10, Level 5 → 0x005000 + 1024*(9) + 8*(4) = 0x005000 + 9216 + 32 = 0x007420</div>
+
+<h2>3. 왜 4KB 비트맵(CellOffsetUseFlag)을 따로 두었나?</h2>
+<p>32,768개 셀 중 실제로 오프셋이 들어간 셀이 50개뿐이라고 해봅시다. Vexi에서 "셀 오프셋 조회(0x96)"를 눌렀을 때 256KB 전체를 패킷으로 다 올리면 수백 번 통신해야 합니다. 그래서 **오프셋이 0이 아닌 셀만 골라서 올려보내기 위해** 32,768비트(= 4,096 바이트)짜리 색인표를 만들었습니다.</p>
+
+<table>
+<tr><th>구분</th><th>규칙 (Active-Low 설계!)</th><th>이유 (Flash 물리 특성)</th></tr>
+<tr><td>비트 값 <code>1</code></td><td><b>미사용</b> (6개 오프셋 모두 0)</td><td rowspan="2">NOR Flash는 지우면(Erase) 모든 비트가 <code>1(0xFF)</code>이 됩니다. 초기 상태에서 별도 쓰기 없이도 전체 "미사용"이 되도록 <code>0 = 사용중</code>(Active-Low)으로 설계했습니다.</td></tr>
+<tr><td>비트 값 <code>0</code></td><td><b>사용 중</b> (6개 중 하나라도 0이 아님)</td></tr>
+</table>
+
+<div class="bad"><b>코드에서 발견된 심각한 버그 — 단건 쓰기 vs 블록 쓰기의 비트 인덱스 불일치!</b> (<span class="tag">사실</span>)<br>
+<ul>
+<li><code>Check_CellOffset_UseFlag()</code> (0x97 분할 일괄 쓰기 시 사용, 1897행 근처)와 <code>rxCell_Offset_EnvReq</code>(4421행)에서는 전체 셀 순번 <code>0 ~ 32,767</code> (= <code>Bay_No * 128 + Lv_No</code>)을 8로 나누어 <code>ByteIdx(0..4095), BitIdx(0..7)</code>를 씁니다.</li>
+<li>그런데 단건 쓰기 함수 <code>Write_CellOffset()</code> (<code>SRM_Parameter.c:1772</code>)을 보면:
+<pre><span class="ln">1738 </span>nWriteAddr = EXT_CELL_OFFSET_ADDR_START + (4096 * pBuf-&gt;Bay_No);     <span class="cm">// ← ★ 버그 1: Bay당 1024B인데 4096을 곱함!</span>
+<span class="ln">1749 </span>nWriteOffset = (1024 * pBuf-&gt;Bay_No) + (8 * pBuf-&gt;Lv_No);             <span class="cm">// ← ★ 버그 2: Bay_No >= 4면 nWriteBuf[4096] 버퍼 오버플로!</span>
+<span class="ln">1772 </span>nWriteBitOffset = (1024 * pBuf-&gt;Bay_No) + (pBuf-&gt;Lv_No);              <span class="cm">// ← ★ 버그 3: 128이 아니라 1024를 곱해 INT16U 오버플로!</span></pre>
+다행히 현재 코드베이스에서 <code>Write_CellOffset()</code> 단건 함수를 호출하는 곳은 <b>단 한 군데도 없습니다</b>(Grep 확인 완료 — Vexi는 블록 함수인 <code>Write_CellOffset_Block</code>만 사용). 하지만 향후 <b>오토티칭 결과를 셀 단위로 자동 저장</b>하려고 무심코 <code>Write_CellOffset()</code>을 불러 쓰면 <b>Bay 4 이상에서 스택 메모리 파괴(HardFault)</b>가 납니다! 오토티칭 저장 구현 시 절대 이 함수를 그대로 호출하면 안 됩니다.</li>
+</ul></div>
+
+<h2>4. 최종 셀 목표 좌표에 합산되는 공식</h2>
+<p><code>Get_Cell_Position_Add_Offset_1()</code> (<code>dev_SRM.c:45403~</code>) 에서 1차원 기준좌표와 2차원 셀 오프셋이 합쳐집니다:</p>
+<div class="flow">좌측 랙 (싱글딥 Row 1 / 더블딥 Row 1, 2):
+   최종 주행 정위치 = CellConfig_Left.BayPos[Bay - 1]  + CellOffset.Trav_Left
+   최종 승강 정위치 = CellConfig_Left.LvPos[Lv - 1]    + CellOffset.Lift_Left  (+ LevelUpOffset 또는 LevelDnOffset)
+   최종 포크 목표치 = Row별 기본깊이(mFEL / mFHL)      + CellOffset.Fork_Left  (부호 주의)
+
+우측 랙 (싱글딥 Row 2 / 더블딥 Row 3, 4):
+   최종 주행 정위치 = CellConfig_Right.BayPos[Bay - 1] + CellOffset.Trav_Right
+   최종 승강 정위치 = CellConfig_Right.LvPos[Lv - 1]   + CellOffset.Lift_Right (+ LevelUpOffset 또는 LevelDnOffset)
+   최종 포크 목표치 = Row별 기본깊이(mFHR / mFER)      + CellOffset.Fork_Right</div>
+
+<div class="warn"><b>설계 시 기억할 또 하나의 버그</b>: <code>Check_Travel_Hoist_Position_State()</code> 15199행을 보면<br>
+<code>if (((nReadOffset.Bay_No + 1) != Bay_No) &amp;&amp; ((nReadOffset.Lv_No + 1) != Level_No))</code> 라고 되어 있습니다. 논리적으로 둘 중 하나만 달라도 무효화해야 하므로 <code>||</code>(OR)여야 하는데 <code>&amp;&amp;</code>(AND)로 잘못 적혀 있습니다(반면 45334행은 정상). Flash가 정상 초기화되어 있으면 항상 일치하지만, 미초기화 블록을 읽을 때 오동작 여지가 있습니다.</div>
+
+<div class="nav">
+  <a href="03_외부Flash_메모리맵과_구조체.html">← 03. 외부 Flash 메모리맵</a>
+  <span>04 / 10장</span>
+  <a href="05_PosSeq_배열생성과_이진탐색.html">05. PosSeq 배열과 이진탐색 →</a>
+</div>
+</body></html>

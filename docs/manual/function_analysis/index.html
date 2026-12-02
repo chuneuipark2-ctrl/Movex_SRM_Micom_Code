@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>MX SRM — 코딩용 해설서 (함수/통신/상태 분석)</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+<h1>MX SRM — 코딩용 해설서</h1>
+<p class="meta">Ver 4.4 · 갱신 2026-12-01 · 원본 소스(<code>Core/**</code>)는 수정하지 않고 읽기 전용으로 분석 · 줄번호는 작성 시점 스냅샷(수정 후 ±수 줄 이동 가능 → 함수명으로 재검색) · PDF: 브라우저 인쇄 → "PDF로 저장"</p>
+
+<div class="note"><b>이 문서의 사용법</b> — 코딩하다가 막히면 아래 <b>"하고 싶은 일 → 펼칠 문서"</b> 표에서 찾고, 대략적인 구조를 이해한 뒤 문서에 적힌 함수명·줄번호로 실제 코드를 열어 세부를 확인합니다. 표기: <span class="tag">사실</span> 코드 확인 · <span class="tag o">추정</span> · <span class="tag r">주의</span></div>
+
+<h2>하고 싶은 일 → 펼칠 문서</h2>
+<table>
+<tr><th style="width:44%">하고 싶은 일 / 궁금한 것</th><th>문서</th></tr>
+<tr><td>Vexi에서 설정한 값을 MCU가 어디서 받아 어디에 저장하는지 / 상위치·하위치 같은 파라미터를 쓰고 싶다</td><td><a href="07_예제_상위치하위치_위치제어모드.html">07 예제</a> → <a href="05_통신구조_MCU허브.html">05 통신</a></td></tr>
+<tr><td>새 이동 모드를 만들 때 <b>큐에 넣을지 / 직접 지령할지 / 머신런은 어떻게 흐르는지</b></td><td><a href="07_예제_상위치하위치_위치제어모드.html">07 예제</a> 5·6장 → <a href="06_머신런_상태흐름.html">06 머신런</a></td></tr>
+<tr><td>인버터·지상반·HMI·MCU가 서로 어떻게 연결되어 있나 / 어떤 프로토콜인가</td><td><a href="05_통신구조_MCU허브.html">05 통신구조</a></td></tr>
+<tr><td>RunMode(RUN_SEQ_*) 번호의 의미, 이동·적재·이재 흐름, 에러정지 경로, 새 시퀀스 안전 체크리스트</td><td><a href="06_머신런_상태흐름.html">06 머신런</a></td></tr>
+<tr><td>지상반 작업명령(0x41) 접수 / 작업번호가 왜 필요한가 / 큐 적재</td><td><a href="02_SRM_Fork_Work_Cmd.html">02 SRM_Fork_Work_Cmd</a></td></tr>
+<tr><td>이동 예상시간(OperateTime), S-커브 프로파일</td><td><a href="01_Set_All_Profile_Scurve_OperateTime.html">01 Scurve</a></td></tr>
+<tr><td>좌표 → Bay/Level/Station 위치 판정, PosSeq, 현장별(_Site_N) 함수</td><td><a href="03_Check_Trav_Lift_Position_No_Site_17.html">03 위치판정</a></td></tr>
+<tr><td>현장별 하드코딩을 왜 하나 / 어떻게 개선하나</td><td><a href="04_하드코딩_설계검토.html">04 하드코딩 검토</a></td></tr>
+<tr><td><b>이 값/구조체/함수를 쓰고 싶은데 이름을 모르겠다</b> / 접두어·꼬리표 해독 / 전역 사전 / 학습 순서 / 처음부터 설계 순서</td><td><a href="08_데이터카드_이름해독_검색레시피.html">08 데이터카드·검색</a></td></tr>
+</table>
+
+<h2>문서 목록</h2>
+<table class="toc">
+<tr><th style="width:5%">#</th><th style="width:36%">문서</th><th>내용</th></tr>
+<tr><td>01</td><td><a href="01_Set_All_Profile_Scurve_OperateTime.html">Set_All_Profile_Scurve — OperateTime</a></td><td>7구간 S-커브 총 이동시간 계산(t[0..7], 이분법, 예 4100 ms), Efficient_Drive 사용처</td></tr>
+<tr><td>02</td><td><a href="02_SRM_Fork_Work_Cmd.html">SRM_Fork_Work_Cmd</a></td><td>작업명령 접수 창구. 게이트·목표계산·큐 적재·실행 트리거, 작업번호 설계 의도, 에러맵</td></tr>
+<tr><td>03</td><td><a href="03_Check_Trav_Lift_Position_No_Site_17.html">Check_Trav_Lift_Position_No_Site_17</a></td><td>PosSeq·이진탐색·스테이션 테이블, 현장별 함수 크기, 문제점</td></tr>
+<tr><td>04</td><td><a href="04_하드코딩_설계검토.html">현장별 하드코딩 설계 검토</a></td><td>이유·평가·선택지·로드맵·리스크</td></tr>
+<tr><td>05</td><td><a href="05_통신구조_MCU허브.html">통신 구조 — MCU 허브</a></td><td>포트 표, 메인 루프/ISR, TML 명령→핸들러→전역 표, SEW Modbus TCP(FC23), HMI, EtherCAT/DSP/플래시/BKSRAM, 이름 함정</td></tr>
+<tr><td>06</td><td><a href="06_머신런_상태흐름.html">머신런 상태 흐름</a></td><td>3층 상태(Machine/RunMode/Sub Step), RUN_SEQ 번호지도, MOVE 전체 흐름, 적재/이재 줄 지도, 안전 체크리스트</td></tr>
+<tr><td>07</td><td><a href="07_예제_상위치하위치_위치제어모드.html">예제 — 상/하위치 위치제어 모드</a></td><td>Vexi 값 경로, 사용처 표, 기존 3패턴, 큐 vs 직접 비교, 흐름, 설계 스케치, 진행 코드 리뷰 관찰, 따라갈 코드 목록</td></tr>
+<tr><td>08</td><td><a href="08_데이터카드_이름해독_검색레시피.html">데이터카드·이름해독·검색</a></td><td>값 중심 검색법, 접두어/꼬리표/변수 사전, 전역 데이터 카드, 큐/상태 분리, 학습·설계 순서, 체크리스트</td></tr>
+</table>
+
+<h2>읽는 순서 제안</h2>
+<div class="flow">처음 큰 그림 :  08(검색법) → 05(통신) → 06(상태흐름)
+기능 개발 시  :  07(예제 패턴) → 해당 함수 문서(02·03) → 코드
+계산식 이해   :  01(S-커브) , 03(위치판정)
+설계 고민     :  04</div>
+
+<h2>공통 용어</h2>
+<table>
+<tr><th>용어</th><th>뜻</th></tr>
+<tr><td><code>m_St</code></td><td>지상반이 폴링하는 상태 구조체 (0x30 응답 본체)</td></tr>
+<tr><td><code>m_pgmEnv</code></td><td>MCU 내부 런타임 환경 (RunMode, 타이머, PosSeq 등)</td></tr>
+<tr><td><code>m_WorkData[]</code></td><td>작업 큐 (RAM) — "할 일"</td></tr>
+<tr><td><code>m_St.ForkWork[]</code></td><td>작업 상태 레코드 — "보고서" (작업번호 포함)</td></tr>
+<tr><td><code>m_ExtSEnv0/1/2</code></td><td>외부 플래시 파라미터 미러 (랙·스테이션·구동)</td></tr>
+<tr><td><code>m_BKSram</code></td><td>정전 복구용 BKPSRAM 미러</td></tr>
+<tr><td><code>m_SRM_RxPDOQ / m_SRM_PO_Que_N</code></td><td>인버터로 10 ms마다 재전송되는 "마지막 지령" 래치 (작업 큐 아님)</td></tr>
+<tr><td><code>PosSeq_*</code></td><td>좌표를 정렬·중복제거한 눈금 배열 (인덱스 1부터)</td></tr>
+</table>
+
+<p class="meta">관련 기존 문서: <a href="../rack_setting/index.html"><b>★ 랙·셀·스테이션 설정 완전 해설 및 신규 모듈 설계서 (전 10장)</b></a>, <a href="../README.md">docs/manual/README.md</a>, <a href="../SRM_구조체멤버_용도사전.html">구조체 멤버 용도 사전</a>, <a href="../SRM_전체코드_학습가이드_완전판_20260617.html">전체 코드 학습가이드</a></p>
+</body></html>

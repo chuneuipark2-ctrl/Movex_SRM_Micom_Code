@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>05. 통신 구조 — MCU를 허브로 본 지상반/Vexi · 인버터 · HMI · I/O</title>
+<link rel="stylesheet" href="style.css"></head><body>
+<div class="nav"><a href="index.html">← 목차</a> | <a href="06_머신런_상태흐름.html">06 머신런 상태흐름 →</a></div>
+
+<h1>05. 통신 구조 — MCU(STM32F767)를 허브로 본 통신 지도</h1>
+<p class="meta">대상: <code>Core/Src/main.c</code>, <code>com_tml.c</code>, <code>com_udp.c</code>, <code>fpgatcpipstack.c</code>, <code>dev_SRM.c</code>, <code>com_hmi.c</code>, <code>ecat_main.c</code> · 기준일 2026-12-01 · 줄번호는 현재 워크스페이스 기준(코드가 바뀌면 이동) · 원본 코드는 수정하지 않음</p>
+
+<div class="note"><b>이 문서의 용도</b> — "어떤 데이터가 어디서 들어와서(수신) 어느 전역변수에 쌓이고, 어느 함수가 어느 상대에게 내보내는가"를 찾아가는 지도.
+<br>표기: <span class="tag">사실</span> 코드에서 직접 확인 · <span class="tag o">추정</span> 정황상 추정(확인 방법 같이 적음) · <span class="tag r">주의</span> 오해하기 쉬운 곳</div>
+
+<h2>0. 한 장 요약 — 누가 누구에게 무엇을 말하나</h2>
+<div class="flow">
+ ┌────────────────────┐  TML 프로토콜(STX 16 16 16 16 … CRC … ETX F5)
+ │ 지상반(GCP,0x00)   │◄───────────────────────────────┐
+ │ Vexi(PC 툴)/HT100  │  · UART3 (rsTMLPort, DMA 수신+IDLE)           │
+ │ WCS(0x01) 등       │  · UDP-Uplink  (LwIP,  rsETHUDPPort_Uplink)   │
+ └────────────────────┘  · UDP-Downlink(FPGA스택, rsETHUDPPort_DwLink)│
+                                                                       │
+ ┌────────────────────┐  Modbus TCP (FC23 Write/Read, 10ms)           ▼
+ │ SEW 인버터 ×3축    │◄──── FPGA TCP/IP 스택 소켓0 (192.168.10.4:502) ─┐   ┌──────────────────────────┐
+ │ (주행/승강/포크)   │      RxPDO 쓰기 + TxPDO 읽기 한 번에            ├──►│  MCU (STM32F767)          │
+ └────────────────────┘                                                 │   │  main() 루프:              │
+                                                                       │   │   AlarmManager            │
+ ┌────────────────────┐  Modbus TCP                                   │   │   FpgaManager             │
+ │ HMI (터치패널)     │◄──── FPGA 소켓1 (192.168.10.30:502)  [DownLink]│   │   McuComManager (UART4)   │
+ │                    │      또는 LwIP TCP client [UpLink]  (ProjectNo로 선택)│ TMLComManager (UART3)     │
+ └────────────────────┘                                                 │   │   EtherNetManager (LwIP)  │
+                                                                       │   │   ECAT_Manager            │
+ ┌────────────────────┐  EtherCAT (FPGA가 마스터, TIM4 ISR이 주기 처리)  │   │   SRM_Manager ★제어 본체 │
+ │ DIO/릴레이/확장    │◄──── MX_DIO_201 · MX_RLY_101 · MX_EXT_101 …    │   └──────────────────────────┘
+ │ 슬레이브           │                                                 │
+ └────────────────────┘  UART4 = 디버그(com_Debug.c) · UART6 = RS485/422 (HMI 구형 / DSP 표시기)
+                         USB Host(usb_user.c) · CAN1(can.c) · 외부 SPI Flash(SST26) · BKPSRAM
+</div>
+
+<div class="warn"><span class="tag r">주의</span> 다음 세 가지 이름 함정을 먼저 알고 가세요.
+<ol>
+<li><b><code>main.c</code>의 주석 "ECAT_Manager(); //인버터 PDO 갱신"은 실제와 다릅니다.</b> <code>ECAT_Manager</code>/<code>Write_EtherCAT_Output</code> 코드는 DIO·릴레이 슬레이브(<code>MX_DIO_201, MX_RLY_101, MX_EXT_101, GX_MD1611…</code>)를 다룹니다. <b>SEW 인버터 PDO는 Modbus TCP</b>(<code>ModbusTCP_Com_Manager</code>)로 갑니다. (주석은 과거 구조의 흔적으로 보임 — <span class="tag o">추정</span>)</li>
+<li><b>Uplink/Downlink는 "방향(상위/하위)"을 뜻하는 이름이지 케이블 종류가 아닙니다.</b> 인버터 연결상태도 <code>m_pgmEnv.PortLinkSt[rsETHUDPPort_DwLink]</code>에 기록됩니다 (dev_SRM.c 68385, 68447).</li>
+<li><b>"Vexi"는 별도 프로토콜이 아니라 TML 프로토콜을 쓰는 PC/툴 쪽 클라이언트</b>입니다. 지상반(GCP)과 같은 명령 테이블(<code>rxDataAnalysis</code>)로 들어오며, 구분은 헤더의 <code>SrcID.Type</code>(<code>COM_ID_GCP 0x00</code>, <code>COM_ID_HT100 0xE6</code> …)입니다. Vexi가 어느 ID로 오는지는 <span class="tag o">추정</span> — 확인: <code>rxDataAnalysis</code> 진입부에 브레이크포인트를 걸고 <code>pCom->Header.SrcID.Type</code> 값을 보면 됨.</li>
+</ol></div>
+
+<h2>1. 포트 번호표와 물리 연결</h2>
+<p><code>User_Define.h</code> 403–428 (<span class="tag">사실</span>)</p>
+<table>
+<tr><th>매크로</th><th>값</th><th>물리/논리</th><th>누가 쓰나</th></tr>
+<tr><td><code>rsTMLPort</code></td><td>UART_3</td><td>USART3, RS232/422 계열 시리얼, DMA 수신 + IDLE 라인 인터럽트</td><td>지상반·Vexi (<code>TMLComManager</code>)</td></tr>
+<tr><td><code>rsMCU_DEBUG_Port</code></td><td>UART_4</td><td>UART4 (디버그 콘솔)</td><td><code>com_Debug.c : McuComManager</code></td></tr>
+<tr><td><code>rsRS485_422_Port</code> = <code>rsDSP_RS485_Port</code></td><td>UART_6</td><td>USART6 RS485/422</td><td>HMI 구형(<code>com_hmi.c</code>) / DSP 표시기(<code>com_dsp.c</code>)</td></tr>
+<tr><td><code>rsOPTPort</code>, <code>rsEXTPort</code></td><td>UART_5, UART_1</td><td>옵션/확장</td><td>(이번 조사에서 사용처 미확인)</td></tr>
+<tr><td><code>rsUSBPort</code></td><td>11</td><td>USB Host</td><td><code>usb_user.c</code> (펌웨어/로그 용도로 보이나 <span class="tag o">추정</span>)</td></tr>
+<tr><td><code>rsETHUDPPort_Uplink</code></td><td>12</td><td>LwIP UDP (보드 ETH 포트)</td><td><code>com_udp.c</code> → <code>rxDataAnalysis(rsETHUDPPort_Uplink…)</code> (267, 275)</td></tr>
+<tr><td><code>rsETHTCPPort</code></td><td>13</td><td>TCP</td><td>(미확인)</td></tr>
+<tr><td><code>rsETHUDPPort_DwLink</code></td><td>14</td><td>FPGA TCP/IP 스택 UDP</td><td><code>fpgatcpipstack.c : AnalysisUDP</code> → <code>rxDataAnalysis(rsETHUDPPort_DwLink…)</code> (649). 인버터 TCP 연결상태 플래그로도 사용</td></tr>
+<tr><td><code>rsINVTCPPort</code></td><td>15</td><td>인버터 Modbus TCP</td><td>(논리 번호; 실제 송수신은 FPGA 소켓 0)</td></tr>
+<tr><td><code>rsDSP_UDP_Port</code></td><td>16</td><td>DSP 표시기 UDP</td><td><code>com_udp.c</code> (<code>DSP_UDP_SERVER_PORT</code> bind, 112)</td></tr>
+<tr><td><code>rsHMI_Port / rsHMI_UP_Port</code></td><td>17 / 18</td><td>HMI 논리 포트</td><td><code>HMI_Com_Process</code> 계열</td></tr>
+<tr><td><code>MAX_UART_PORT</code></td><td>6</td><td>UART 큐 배열 크기 (<code>m_RxUartQ[]</code>, <code>m_TxUartQ[]</code>)</td><td><code>uart.c</code></td></tr>
+</table>
+
+<h2>2. main() 루프와 인터럽트 — 통신이 "언제" 돌아가는가</h2>
+<p><code>main.c</code> 819–856, 1630–1651 (<span class="tag">사실</span>)</p>
+<pre><span class="ln">819 </span>while (1) {
+<span class="ln">822 </span>    AlarmManager();     <span class="cm">// DI/DO, 에러, SAVE_* 트리거</span>
+<span class="ln">824 </span>    FpgaManager();      <span class="cm">// FPGA 초기화/EtherCAT 마스터 관리</span>
+<span class="ln">826 </span>    McuComManager();    <span class="cm">// UART4 디버그</span>
+<span class="ln">828 </span>    TMLComManager();    <span class="cm">// UART3 지상반/Vexi 수신 처리·송신</span>
+<span class="ln">830 </span>    EtherNetManager();  <span class="cm">// LwIP(UDP/TCP client) 초기화·폴링 (케이블 연결된 경우)</span>
+<span class="ln">832 </span>    ECAT_Manager();     <span class="cm">// EtherCAT 슬레이브(DIO) 연결감시·초기화</span>
+<span class="ln">840 </span>    if (m_pgmEnv.downloadMode) checkDownload();
+<span class="ln">842 </span>    else { SRM_Manager();  <span class="cm">// ★ 제어 본체 (아래 3장)</span>
+<span class="ln">850 </span>           MCU_Test_Manager(); }
+<span class="ln">853 </span>    MX_USB_HOST_Process();
+}</pre>
+<table>
+<tr><th>인터럽트</th><th>하는 일</th><th>의미</th></tr>
+<tr><td>TIM3 (100µs)</td><td><code>timer100us++</code>, 10번마다 <code>timer1ms++</code></td><td>모든 <code>getCalcTimer1ms()</code>의 시간 기준. 이 값이 멈추면 모든 타임아웃이 멈춘다.</td></tr>
+<tr><td>TIM4</td><td><code>ECAT_Com_Process()</code> → <code>EC_Send_ProcessData(0)</code></td><td>EtherCAT 프로세스 데이터 주기 송수신 (DIO 슬레이브)</td></tr>
+<tr><td>USART3 (DMA+IDLE)</td><td>수신 바이트를 <code>m_RxUartQ[rsTMLPort]</code>에 쌓고 <code>rsComFrame_Parsing</code></td><td>프레임 완성은 <code>TMLComManager</code>가 main에서 후처리</td></tr>
+<tr><td>UART 에러 콜백</td><td>USART3/UART4 재초기화 + RXNE 재활성화</td><td>통신 중 오류가 나도 포트가 되살아나는 이유</td></tr>
+</table>
+<div class="note">임베디드 관점 요약: <b>통신은 대부분 "큐에 쌓고 main 루프에서 처리"(폴링)</b>이고, 시간이 중요한 건 TIM4(EtherCAT)뿐입니다. 인버터 Modbus는 <code>SRM_Manager</code> 안에서 10 ms 폴링 → 지연 지터가 있다는 뜻이므로, 제어 응답 시간을 계산할 때 main 루프 1바퀴 시간을 같이 고려하세요.</div>
+
+<h2>3. SRM_Manager — 제어 본체와 통신의 접점</h2>
+<p><code>dev_SRM.c : SRM_Manager()</code> 68235~ (<span class="tag">사실</span>)</p>
+<pre><span class="ln">68266</span>FpgaTcpIpStackProcess();      <span class="cm">// FPGA TCP/IP 스택 구동(수신패킷 분석→콜백)</span>
+<span class="ln">68268</span>Scan_Digital_Input_Chattering();
+<span class="ln">68270</span>SRM_Machine_Process(s_now_SSR);   <span class="cm">// 장비 '운전 상태'(INIT/POWER_ON/…/FAULT) 처리 (6장)</span>
+<span class="ln">68272</span>SRM_Demo_Run_Process();          <span class="cm">// 데모 반복운전</span>
+<span class="ln">68274</span>SRM_Machine_Run_Process();       <span class="cm">// ★ RunMode 시퀀스 본체 (06 문서)</span>
+<span class="ln">68276</span>HMI_ModbusTCP_Proc();            <span class="cm">// HMI 통신</span>
+<span class="ln"></span>switch (s_mode) {                  <span class="cm">// 인버터 Modbus TCP 연결 상태머신</span>
+  case 0: isFpgaRun이면 InitTcpIpStackNetworkInfo()
+  case 1: 1초 후 connectFpgaTcp(192.168.10.4, 502, 502)
+  case 2: 소켓 상태 2(ESTABLISHED)면 → case 4
+  case 4: Invertor_Parameter_Proc(); ModbusTCP_Com_Manager();   <span class="cm">// ★ 10ms 주기 PDO 교환</span>
+          소켓이 끊기면 100ms×10회 재시도 후,
+          SRM_MACHINE_MANUAL 이상이면 → SRM_MACHINE_FAULT + ERROR1_SEW_COM</pre>
+<div class="good"><b>핵심</b>: 인버터와의 교환은 <code>ModbusTCP_Com_Manager</code> 한 곳이 주기 호출합니다. 인버터에 뭔가 보내거나 읽는 코드를 찾을 때는 이 함수에서 시작하면 됩니다.</div>
+
+<h2>4. 상대별 상세 통신 관계</h2>
+
+<h3>4-1. MCU ↔ 지상반 / Vexi / HT100 (TML 프로토콜)</h3>
+<table>
+<tr><th>항목</th><th>내용</th><th>근거</th></tr>
+<tr><td>물리 경로 3종</td><td>① UART3 (DMA) ② LwIP UDP (보드 ETH, <code>EtherNetManager</code>: ETH 링크 감지 후 <code>MX_LWIP_Init(); udp_com_init(); tcp_client_init();</code>) ③ FPGA 스택 UDP (소켓 0/1/2 = 포트 9000/9001/<code>UPLINK_UDP_SERVER_PORT</code>)</td><td>com_udp.c 917–990, fpgatcpipstack.c 105–111, 626–650</td></tr>
+<tr><td>프레임</td><td>STX(0x16 ×4) + 헤더(SrcID/DstID/Cmd/Cmd2/Len …) + 데이터 + CRC + ETX(0xF5)</td><td>응답 조립 패턴 <code>rsPutmPort(STX,4) → txPutHeader → txPutc/nPort → txCRCPort → rsPutmPort(ETX) → sendTxBuf</code></td></tr>
+<tr><td>응답 규칙</td><td>요청 Cmd에 0x80을 OR한 값이 응답 Cmd (<code>pCom->Header.Cmd | 0x80</code>). 데이터 첫 바이트는 보통 "결과 코드(0=정상)"</td><td>rxCmdStart 2883, rxLiftDrive 5138</td></tr>
+<tr><td>분배(디스패치)</td><td><code>rxDataAnalysis(port, pCom)</code> 의 <code>switch(Cmd)</code> → <code>rx…()</code> 핸들러</td><td>com_tml.c 6240–6440</td></tr>
+<tr><td>수신 처리 위치</td><td>핸들러는 <b>main 루프(TMLComManager)</b> 안에서 호출. 즉 <code>SRM_Machine_Run_Process</code>와 같은 스레드(번갈아 실행)이므로 뮤텍스 없이 전역을 직접 건드려도 되는 구조</td><td>main.c 828</td></tr>
+</table>
+
+<h4>명령 → 핸들러 → 건드리는 전역 (자주 쓰는 것만)</h4>
+<table>
+<tr><th>Cmd</th><th>이름</th><th>핸들러</th><th>하는 일 / 만나는 전역</th></tr>
+<tr><td>0x30</td><td>TY_STATUS_REQ</td><td>(상태응답)</td><td><code>m_St</code> 전체(<code>StatusSTR</code>)를 그대로 송신 — 지상반이 보는 "SRM 상태" 원본 (com_tml.c 2118)</td></tr>
+<tr><td>0x40 / 0x41</td><td>TASK_ORDER / ORDER</td><td><code>rxTaskCmdOrder</code> / <code>rxCmdOrder</code></td><td>검증 후 <code>SRM_Fork_Work_Cmd()</code> (2665) → <code>m_WorkData[]</code> 큐 + <code>m_St.ForkWork[]</code> 기록</td></tr>
+<tr><td>0x44</td><td>REFERENCE</td><td><code>rxCmdReferenceSearch</code></td><td>인버터 레퍼런스(원점) 서치</td></tr>
+<tr><td>0x50</td><td>START</td><td><code>rxCmdStart</code></td><td>조건검사(EMO/세이프티플러그/Fault/Auto모드) 후 <code>SRM_Start_On()</code> 또는 <code>SRM_Start_Off()</code></td></tr>
+<tr><td>0x51</td><td>MOVE_HOME</td><td><code>rxCmd_MoveHome</code></td><td><code>SRM_Return_Home()</code></td></tr>
+<tr><td>0x52</td><td>ERROR_RESET</td><td><code>rxCmdErrorReset</code></td><td><code>SRM_fault_reset()</code></td></tr>
+<tr><td>0x53</td><td>ORDER_DELETE</td><td><code>rxCmdOrderDelete</code></td><td>대기 작업 삭제 (STAND_BY일 때)</td></tr>
+<tr><td>0x58</td><td>MODE_CHANGE</td><td><code>rxModeChange</code></td><td><code>m_St.SRM_Mode.Bit.Auto/Manual/Force/Setup</code> 전환</td></tr>
+<tr><td>0x59</td><td>MOVE_MAINTANENCE</td><td><code>rxCmdMoveMaintanence</code></td><td>조건 검사 → <code>SRM_Move_Maintanence_Cmd()</code> (큐 1개 + RUN_SEQ_START 직행, <b>07 문서의 설계 템플릿</b>)</td></tr>
+<tr><td>0x60 / 0x61</td><td>DEMO_CONTROL / SCAN_POSITION_SENSOR</td><td><code>rxDemoControl</code> / …</td><td><code>m_pgmEnv.Demo_Control</code> 세팅 → <code>SRM_Demo_Run_Process</code>가 반복 운전</td></tr>
+<tr><td>0x80</td><td>MANUAL</td><td><code>rxCmdManual</code></td><td>수동 조그/위치이동 (<code>Manual_Ctr_*</code>)</td></tr>
+<tr><td>0x90/0x91</td><td>INVERTOR_PARAM_REQ/SET</td><td>…</td><td>인버터 파라미터 주소/값 직접 읽기·쓰기</td></tr>
+<tr><td>0x94/0x95</td><td>CELL_ENV</td><td><code>rxCellEnvReq/Set</code></td><td><code>m_ExtSEnv0.CellConfig_Left/Right</code> (BayPos[], LvPos[]) — <b>셀 정위치</b></td></tr>
+<tr><td>0x96/0x97</td><td>CELL_OFFSET_ENV</td><td><code>rxCell_Offset_EnvReq/Set</code></td><td>셀별 미세 보정(Trav/Lift 좌우)</td></tr>
+<tr><td>0x98/0x99</td><td>STATION_ENV</td><td><code>rxStationEnvSet</code></td><td><code>m_ExtSEnv1.StationEnv.StationSet[]</code> (위치/깊이/<b>LevelUp·DnOffset</b>)</td></tr>
+<tr><td>0xA0</td><td>SETUP_INITIALIZE_SET</td><td><code>rxRackEnvInitializeSet</code></td><td>파라미터 초기화</td></tr>
+<tr><td>0xA1/0xA2</td><td>CONTROL_REQ/SET</td><td>…</td><td><code>m_ExtSEnv2.CtrParam</code> (<code>TravLift_OperTime_SyncFlag</code>, InPositon[] RetryCount 등)</td></tr>
+<tr><td>0xA3/0xA4</td><td>TRAVEL_DRIVE_REQ/SET</td><td>…</td><td><code>m_ExtSEnv2.TravDrive</code></td></tr>
+<tr><td>0xA5/0xA6</td><td>LIFT_DRIVE_REQ/SET</td><td><code>rxLiftDriveParamterReq(5003)/rxLiftDriveParamterSet(5026)</code></td><td><code>m_ExtSEnv2.LiftDrive</code> — <b>승강 상위치/하위치(LevelUp/DnOffset) 여기</b></td></tr>
+<tr><td>0xA7/0xA8</td><td>FORK_DRIVE_REQ/SET</td><td><code>rx_Fork_Drive_Paramter_Req/Set</code></td><td><code>m_ExtSEnv2.ForkDrive</code></td></tr>
+<tr><td>0xC0 / 0xC2</td><td>DSP 보드</td><td>—</td><td>표시기 연동 (<code>DSP_ComManager</code>는 main에서 주석 처리됨)</td></tr>
+</table>
+<div class="warn"><span class="tag r">주의</span> 파라미터 SET류(0xA2~0xA8)는 <b>Setup 모드(<code>m_St.SRM_Mode.Bit.Setup</code>)일 때만</b> 받아들입니다. 아니면 응답 데이터에 에러(10)를 넣어 돌려보냅니다 (rxLiftDriveParamterSet 5039–5133). 이유 주석: "셋업모드 이외에 외부 플래시에 저장 시 TCP 소켓 연결이 끊어져 알람 발생" — 즉 <b>외부 플래시 쓰기가 main 루프를 오래 붙잡아 인버터 Modbus 연결을 끊을 수 있어서</b>입니다. 임베디드적으로 매우 중요한 힌트: 플래시 쓰기는 블로킹이다.</div>
+
+<h4>대표 트랜잭션 3개 (시간 순서)</h4>
+<div class="flow">① 상태 폴링 (지상반이 주기적으로)
+   GCP --0x30--> MCU : rxDataAnalysis → 상태 응답 (m_St 통째)
+
+② 작업 지령
+   GCP --0x50(Start On)--> MCU : rxCmdStart → SRM_Start_On()
+                        · m_St.SRM_Status1.Bit.StartOn = 1 (dev_SRM.c 47075/47411)
+                        · 정전 후 재기동 시 BKSRAM의 미완료 작업을 되살려 재개하는 경로도 여기(47200~47500)
+   GCP --0x41--> MCU : rxCmdOrder (사전검사: 랙/스테이션 범위·금지·특수랙)
+                        → SRM_Fork_Work_Cmd(&WorkCmd)
+                              · 게이트: Auto 모드 아니면 거부, <b>StartOn==0 이면 거부(단 MOVE / CHG_DST 는 예외)</b> (46036~46204)
+                              · m_WorkData[0..n] 에 이동/적재/이재 스텝 쌓음 (Store_Work_Data*)
+                              · m_St.ForkWork[].WorkNum / OrderStatus / OrderProcess 기록 (+BKSRAM 백업)
+                              · <b>마지막에 m_pgmEnv.SRM_RunMode = RUN_SEQ_START (46820)</b>  ← 이후는 06 문서
+   MCU --0x30 응답(m_St)--> GCP : OrderStatus/Process가 계속 바뀌는 것이 진행 보고
+
+③ 파라미터 변경 (Vexi, Setup 모드)
+   Vexi --0xA6--> MCU : rxLiftDriveParamterSet
+                        · 값 검증/클램프 (Set_Lift_LevelUpOffset 등)
+                        · Save_Lift_Drive_Param → 외부 플래시 쓰기 (CRC 포함)
+                        · Update_Maintanance_SRM_Setting_Data()
+   MCU --0xA6|0x80--> Vexi : 결과(0=OK)</div>
+
+<h3>4-2. MCU ↔ 인버터 (SEW, Modbus TCP, PDO)</h3>
+<table>
+<tr><th>항목</th><th>내용</th><th>근거</th></tr>
+<tr><td>전송로</td><td>FPGA 내장 TCP/IP 스택 소켓 0, 서버 IP <code>192.168.10.4</code> : 502 (MCU가 클라이언트)</td><td>dev_SRM.c 68247, 68298</td></tr>
+<tr><td>방식</td><td>Modbus Function Code 23 (WriteRead): <b>RxPDO를 쓰고 TxPDO를 한 번에 읽음</b>. 주기 10 ms (<code>getCalcTimer1ms(...) &gt;= 10</code>)</td><td>6927–6951, 6770, 6827</td></tr>
+<tr><td>벤더 분기</td><td><code>m_ExtSEnv.Machine.mType.Inverter_Vendor</code> : <code>INV_VENDOR_SEW(1)</code> MOVI-C / <code>_SEW_VER2</code> 표준 / <code>_SEW_VER2_ANTI_SWAY</code> (+MAC) / <code>_SEW_VER2_SYNC_TRAVEL</code></td><td>dev_SRM.h 1683–1687</td></tr>
+<tr><td>데이터 구조</td><td>Ver1: <code>MoviC_RxPDO / MoviC_TxPDO</code> ×<code>INVERTOR_INSTALL_COUNT</code> · Ver2: <code>MOVKIT_PO_TYPE_1/2/3</code>(쓰기) / <code>m_SRM_PI_Type_1/2/3</code>(읽기) — Hoist/Travel/Fork 서브구조</td><td>6720–6921</td></tr>
+<tr><td>엔디안</td><td>송신 전 <code>LE2BE_Modbus_RxPDO[_1/_2/_3]</code>, 수신 후 <code>BE2LE_ModbusTxPDO[_1/_2/_3]</code> (Modbus는 big-endian)</td><td>6770, 6822, 6862, 6918 / 6501, 6523, 6543</td></tr>
+</table>
+
+<h4>쓰기(제어 명령) 경로 — "큐에 넣느냐 PDO에 직접 쓰느냐"의 정답</h4>
+<div class="flow">Auto_Ctr_Travel / Auto_Ctr_Lift (위치·속도 지령 함수)          dev_SRM.c 2077 / 2492
+   │  ① 검증: 인버터 Fault/Ready/Referenced(원점기준) 확인
+   │  ② 속도 선택: m_ExtSEnv2.TravDrive.Vel[VelType] (Spd/Acc/Dec/Jerk)
+   │  ③ 범위: ManualDrive.StartPos~EndPos 밖이면 M_CTR_ERROR_CMD_TARGET_POS
+   │  ④ 소프트리미트 검사
+   ▼
+Store_SRM_RxPDO(inv, ControlWord, TargetPosition, &Vel)    dev_SRM.c 674   (Ver1)
+Store_SRM_RxPDO_2(inv, OP_MODE_ABSOLUTE_POS, CW, pos, &Vel) 878            (Ver2: mm/s로 변환)
+   │  → m_SRM_RxPDOQ[inv].Last_RxPDO  (또는 m_SRM_PO_Que_N.LastBuf.Travel/Hoist/Fork)
+   │     ※ "최종 지령 레지스터"에 덮어쓰기(래치). 속도/가감속은 MAX_*로 클램프
+   ▼  (10 ms마다)
+ModbusTCP_Com_SEW_Ver*_Proc()                              6720~
+   │  큐(Front!=Rear)에 쌓인 게 있으면 1개 pop, 없으면 Last_* 를 다시 보냄
+   │  Trial_Run/Force 모드면 Disable_limit_switch=1 로 덮어씀
+   ▼
+LE2BE_Modbus_RxPDO() → ModbusTcpWriteRead_1(...)  ─────►  인버터</div>
+<div class="good"><b>결론(중요)</b> — 두 개의 서로 다른 "큐/레지스터"가 있습니다.
+<ul>
+<li><b>작업 큐 <code>m_WorkData[]</code></b> (RAM, 작업 스텝 단위 "어디로/무엇을"): <code>SRM_Fork_Work_Cmd</code>·<code>Store_Work_Data*</code>가 채우고, RunMode 시퀀스가 하나씩 소비.</li>
+<li><b>PDO 레지스터 <code>Last_RxPDO / LastBuf</code></b> ("지금 인버터에 보낼 지령 1건"): <code>Auto_Ctr_*</code>가 채우고 10 ms 주기 통신이 계속 재전송. <b>이 값을 바꾸지 않으면 같은 지령이 계속 나간다</b>(래치). 그래서 "정지"도 속도 0 지령을 한 번 써줘야 합니다 (<code>LIFT_VEL_EMG</code> → <code>Spd=0, position=0</code>).</li>
+</ul>
+새 위치제어 모드는 <b>보통 작업 큐 + RunMode 시퀀스를 통해</b> <code>Auto_Ctr_*</code>를 호출하는 것이 안전합니다(완료판정·브레이크·타임아웃·에러처리를 공짜로 얻음). 자세한 비교는 <a href="07_예제_상위치하위치_위치제어모드.html">07 문서</a>.</div>
+
+<h4>읽기(상태 피드백) 경로</h4>
+<div class="flow">인버터 ──FC23 응답──► RxModbusTcpData(nSocket, data, len)        dev_SRM.c 6411
+   · 소켓0, TransactionID/ProtocolID/UnitID = 0 확인, 길이 검사
+   · FunctionCode == FUNC_CODE_WRITE_READ 이고 ByteCount가 기대값이면
+        memcpy → m_Recv_TxPDO (Ver1)  /  m_Recv_PI_Type_1/2/3 (Ver2)
+        m_St.SRM_Status1.Bit.InvertorConnect = 1, Inv_St[*].Status2.Connect = 1
+        m_pgmEnv.Invertor_ComTimeOver = timer1ms      ← 통신 워치독 리프레시
+        BE2LE_ModbusTxPDO() → Modbus_TxPDO_Update()
+            → m_SRM_TxPDO[] / m_SRM_PI_Type_N 갱신,  m_St.Inv_St[i].Current_Pos 등 갱신
+   Get_Inverter_CurPosition(inv) / Get_Inverter_Actual_Speed / _Touqe / _Fault_State / _Ready_State / _Referenced_State
+        → 위 구조체를 벤더별로 골라 읽어 주는 "접근 함수" (dev_SRM.c 1268~)</div>
+
+<h4>인버터 통신이 끊기면</h4>
+<table>
+<tr><th>위치</th><th>동작</th></tr>
+<tr><td><code>SRM_Manager</code> case 4 (68399~68430)</td><td>소켓 끊김 100 ms 간격 10회 재시도 실패 → (MANUAL 이상이면) <code>SRM_MACHINE_FAULT</code>, <code>InvertorConnect=0</code>, <code>save_error_code(ERROR1_SEW_COM,1,1)</code></td></tr>
+<tr><td><code>SRM_Machine_Run_Process</code> (58690)</td><td>작업 중이었고 <code>MainErrCode==ERROR1_SEW_COM</code>(또는 ETHERCAT)이면 <code>RUN_SEQ_ERROR_TRAV_LIFF_STOP</code></td></tr>
+<tr><td><code>TRAV_LIFT_MOVING</code> (59494)</td><td><code>InvertorConnect==0</code> → <code>save_error_code(ERROR1_SEW_COM,1,2)</code> 후 에러정지 ("인버터 자체 정지 동작")</td></tr>
+</table>
+
+<h3>4-3. MCU ↔ HMI</h3>
+<table>
+<tr><th>항목</th><th>내용</th><th>근거</th></tr>
+<tr><td>선택 로직</td><td><code>HMI_ModbusTCP_Proc</code>가 첫 호출 때 <code>m_ExtSEnv.mDevice.ProjectID.ProjectNo</code> 문자열을 비교: <i>유한 오송 플랜트 / 네이처앤피플</i> → <b>UpLink 방식</b>(<code>HMI_UpLink_ModbusTCP_Manager</code>: LwIP <code>tcp_client_connect()</code>, 고정 IP/PORT), 그 외 → <b>DownLink 방식</b>(FPGA 소켓 1, <code>192.168.10.30:502</code>)</td><td>dev_SRM.c 66297–66325, 66050, 66190</td></tr>
+<tr><td>연결 상태머신</td><td>두 매니저 모두 <code>s_mode</code> 0(대기)→1(연결 시도)→2(소켓 상태 확인)→4(<code>HMI_Com_Process()</code> 교환)→9(1초 후 재연결). <b>MCU가 클라이언트, HMI가 Modbus 서버</b></td><td>66019–66290</td></tr>
+<tr><td>HMI → MCU 수동 조작</td><td><code>SRM_HMI_Manual_Control_Proc(s_now_SSR)</code>; 버튼 눌림 <code>HMI_Press_Manual_Ctr_Button</code> → <code>HMI_Control_Manual_Trav/Lift/Fork_Start(MANUAL_CTR_…)</code>, 뗌 → <code>MANUAL_CTR_*_STOP</code></td><td>66329–66415</td></tr>
+<tr><td>구형 RS485</td><td><code>com_hmi.c</code>(huart6, 프레임: <code>rsStartCheck/rsHeaderCheck/rsDataCheck/rsCrcCheck/rsEndCheck</code>, <code>HMI_Com_Manager</code>) — 현재 main 루프에서는 호출되지 않음(미확인: 다른 곳에서 호출되는지 <code>rg HMI_Com_Manager</code>)</td><td>com_hmi.c 39–324</td></tr>
+</table>
+
+<h3>4-4. MCU ↔ I/O 슬레이브 · FPGA · 기타</h3>
+<table>
+<tr><th>상대</th><th>수단</th><th>핵심 함수/전역</th></tr>
+<tr><td>DIO/릴레이/확장 슬레이브</td><td>EtherCAT (FPGA가 마스터)</td><td><code>ECAT_Manager</code>, <code>ECAT_Com_Process</code>(TIM4), <code>Write_EtherCAT_Output(SlaveID, Pin, Flag)</code> → <code>m_pgmEnv.EtherCAT_DO[]</code>, <code>Check_EtherCAT_Slave_Connection</code></td></tr>
+<tr><td>디지털 I/O 접근</td><td>MCU 직접/EtherCAT</td><td><code>Get_DI_State(IN_*)</code>, <code>Get_DI_State_Filter</code>, <code>Get_DI_UseFlag</code>, <code>DO_Control(OUT_*, v)</code>, <code>Scan_Digital_Input_Chattering</code></td></tr>
+<tr><td>DSP 표시기</td><td>RS485(UART6) / UDP</td><td><code>com_dsp.c : DSP_ComManager, Update_DSP_Screen</code> (main에서 호출 주석 처리)</td></tr>
+<tr><td>외부 SPI Flash (SST26)</td><td>SPI2</td><td><code>FlashSST26.c</code>, <code>ExtFlash_ReadData/WriteData</code>, 주소 <code>EXT_PARAMETER_SET_ADDR_START</code> — <code>m_ExtSEnv/0/1/2</code> 의 영구 보관소</td></tr>
+<tr><td>BKPSRAM</td><td>전원 이상 복구</td><td><code>m_BKSram</code> (작업 정보/알람로그/마지막 위치 등)</td></tr>
+<tr><td>USB Host / CAN1</td><td>—</td><td><code>usb_user.c</code>, <code>can.c</code> (이번 조사에서 제어 경로에서는 확인되지 않음)</td></tr>
+</table>
+
+<h2>5. "수렴 지점" — 어느 상대가 어느 전역을 쓰는가</h2>
+<table>
+<tr><th>전역</th><th>역할</th><th>쓰는 쪽(Writer)</th><th>읽는 쪽(Reader)</th></tr>
+<tr><td><code>m_St</code></td><td>외부 보고용 상태 (0x30 응답 본체)</td><td>제어 로직 전반 + <code>Modbus_TxPDO_Update</code> (Inv_St[].Current_Pos…)</td><td>지상반(0x30), HMI, 디스플레이</td></tr>
+<tr><td><code>m_pgmEnv</code></td><td>내부 런타임 (RunMode, 타이머, 플래그, Profile)</td><td>제어/통신 전반</td><td>제어 로직 (외부 비공개)</td></tr>
+<tr><td><code>m_WorkData[]</code>, <code>m_WorkCnt</code></td><td>작업 큐 (RAM)</td><td><code>Store_Work_Data*</code> (← <code>SRM_Fork_Work_Cmd</code>, <code>SRM_Move_Maintanence_Cmd</code>, <code>SRM_Task_work_cmd</code>)</td><td><code>SRM_Machine_Run_Process</code></td></tr>
+<tr><td><code>m_BKSram</code></td><td>정전 대비 백업</td><td><code>Save_*</code> 계열</td><td>부팅 시 복구, <code>SRM_Start_On</code> 재시작 경로</td></tr>
+<tr><td><code>m_ExtSEnv / 0 / 1 / 2</code></td><td>영구 파라미터 RAM 미러</td><td>Vexi(0x94~0xA8 SET) → Save_* → ExtFlash</td><td>모든 위치 계산·제어 로직 (상수처럼 취급)</td></tr>
+<tr><td><code>m_SRM_RxPDOQ[]/m_SRM_PO_Que_N</code></td><td>인버터로 보낼 지령 레지스터</td><td><code>Store_SRM_RxPDO*</code> ← <code>Auto_Ctr_*</code>, <code>Manual_Ctr_*</code></td><td><code>ModbusTCP_Com_SEW_*_Proc</code> (10ms)</td></tr>
+<tr><td><code>m_SRM_TxPDO[]/m_SRM_PI_Type_N</code></td><td>인버터가 올려준 현재 상태</td><td><code>RxModbusTcpData → Modbus_TxPDO_Update*</code></td><td><code>Get_Inverter_*</code>, <code>m_St.Inv_St</code></td></tr>
+</table>
+
+<h2>6. 상태(State)가 두 층이라는 점</h2>
+<ul>
+<li><b>장비 상태 <code>m_pgmEnv.SRM_Machine_State</code></b> (<code>SRM_Machine_Process</code>가 관리): <code>INIT 0 → POWER_ON 10 → DRIVE_ON 20 → MANUAL 30 → STAND_BY_0 40 → STAND_BY_1 50 → ONLINE 60 → SETUP 70 → FAULT 80</code> (dev_SRM.h 1725–1734). "장비가 운전 가능한 단계인가".</li>
+<li><b>작업 시퀀스 상태 <code>m_pgmEnv.SRM_RunMode</code></b> (<code>SRM_Machine_Run_Process</code>가 관리): <code>RUN_SEQ_STAND_BY 0 → START → PREPARE_MOVE … → COMPLETE 70</code>. "지금 이 작업이 어느 단계인가". 자세히는 <a href="06_머신런_상태흐름.html">06 문서</a>.</li>
+<li><b>모드 비트 <code>m_St.SRM_Mode.Bit.{Auto, Manual, Force, Setup}</code></b>: 지상반이 보는 운전 모드. <code>Setup &amp;&amp; Force</code> = 생산 시운전(<code>Trial_Run_Mode=1</code>, 하드웨어 리미트 무시).</li>
+</ul>
+
+<h2>7. 통신 관련 코드를 찾는 검색 레시피</h2>
+<table>
+<tr><th>찾고 싶은 것</th><th>검색어 (Ctrl+H / rg)</th></tr>
+<tr><td>Vexi가 보내는 명령이 어디서 처리되는지</td><td><code>case TY_</code> in <code>com_tml.c</code> → 핸들러 F3</td></tr>
+<tr><td>새 TML 명령을 추가하려면 어디를 보나</td><td><code>com_tml.h</code> TY_* 정의 + <code>rxDataAnalysis</code> 두 개의 switch(6276~, 6360~) — 두 테이블 모두 확인</td></tr>
+<tr><td>인버터에 값이 어떻게 나가는지</td><td><code>Store_SRM_RxPDO</code>, <code>LE2BE_Modbus_RxPDO</code>, <code>ModbusTcpWriteRead_1</code></td></tr>
+<tr><td>인버터 값이 어디로 들어오는지</td><td><code>RxModbusTcpData</code>, <code>Modbus_TxPDO_Update</code></td></tr>
+<tr><td>HMI가 건드리는 값</td><td><code>HMI_Com_Process</code>, <code>SRM_HMI_Manual_Control_Proc</code></td></tr>
+<tr><td>특정 값이 외부에 보고되는지</td><td><code>m_St.</code> 멤버 검색 — m_St에 있으면 지상반이 볼 수 있는 값</td></tr>
+<tr><td>통신 단절 알람</td><td><code>ERROR1_SEW_COM</code>, <code>ERROR1_ETHERCAT</code>, <code>PortLinkSt</code></td></tr>
+</table>
+
+<div class="nav"><a href="index.html">← 목차</a> | <a href="06_머신런_상태흐름.html">06 머신런 상태흐름 →</a></div>
+</body></html>

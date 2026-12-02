@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>06. 실시간 위치 판정(PosFork1)과 정위치 비트(In-Position)</title>
+<link rel="stylesheet" href="style.css"></head><body>
+<div class="nav">
+  <a href="05_PosSeq_배열생성과_이진탐색.html">← 05. PosSeq와 이진탐색</a>
+  <span>06 / 10장</span>
+  <a href="07_크레인제어로직_영향도_자동_수동_안전.html">07. 크레인 제어로직 영향도 →</a>
+</div>
+
+<h1>06. 실시간 위치 판정(PosFork1)과 정위치 비트(In-Position)</h1>
+<p class="meta">관련 소스: <code>Core/Src/dev_SRM.c</code> 14926~15460행 (<code>Check_Travel_Hoist_Position_State</code>), 15656~22196행 (<code>Check_Trav_Lift_Position_No_Site_*</code> &amp; <code>_Proc</code>)</p>
+
+<div class="note"><b>2단계 구조의 핵심</b><br>
+현행 코드는 위치 판정을 한 함수에서 끝내지 않고 <b>① "지금 가장 가까운 번호(Bay/Level/Station)가 몇 번이냐?"</b>(<code>Site_N</code> 함수)와 <b>② "그 번호의 정확한 목표치 ± 허용오차 안에 멈춰 서 있느냐?"</b>(<code>Check_Travel_Hoist_Position_State</code>)로 역할을 쪼개 놓았습니다.</div>
+
+<h2>1. 전체 실행 흐름과 출력 구조체 (m_St.PosFork1)</h2>
+<div class="flow">SRM_Manager() 매 루프
+  └─► Check_Trav_Lift_Postion_State_Proc() (22052행)
+        ├─ [부팅 1회] ProjectNo + Group_ID 비교 → s_fpPosition, s_fpForkEnable 바인딩
+        ├─ [매 호출] s_fpPosition() 실행 (= Check_Trav_Lift_Position_No_Site_N)
+        │     ├─ [1단계: 번호 판정] (Site별 10ms / 20ms / 100ms 주기)
+        │     │     입력: Inv_St[TRAVEL/HOIST].Current_Pos, Move_PosFlag
+        │     │     출력: m_St.PosFork1.{ St_No, Bay_No, Level_No, Row_ID }
+        │     └─ [2단계: 정위치 비트 판정] Check_Travel_Hoist_Position_State() (14926행)
+        │           입력: 위에서 구한 St_No / Bay_No / Level_No + 원본 CellConfig/StationEnv + CellOffset
+        │           출력: m_St.PosFork1.Position1.Bit.{ Trav_Left, Trav_Right,
+        │                                               LiftUp_Left, LiftDown_Left,
+        │                                               LiftUp_Right, LiftDown_Right }
+        └─ [매 호출] s_fpForkEnable() 실행 (= Check_Fork_Out_Enable_State*)
+              출력: m_St.Inv_St[INV_FORK_1].Status1.{ ForkOut_Left_OK, ForkOut_Right_OK }</div>
+
+<p>여기서 만들어진 <code>m_St.PosFork1</code>은 <b>지상반 0x30 상태 폴링 응답 패킷에 그대로 실려 나가며</b>, HMI 화면의 현재 Bay/Level 표시와 크레인 내부 수동 스텝 이동의 기준점으로 동시에 사용됩니다.</p>
+
+<h2>2. 1단계 상세: 좌/우 기준 선택과 번호 산출 (Site_8 / Site_17 공통 틀)</h2>
+
+<h3>2-1. 좌측 랙을 볼까, 우측 랙을 볼까? (Move_PosFlag 규칙)</h3>
+<pre><span class="ln">21810</span>if ((m_pgmEnv.Move_PosFlag == MOVE_POSITION_FORK1_L)
+<span class="ln">21811</span> || (m_pgmEnv.Move_PosFlag == MOVE_POSITION_FORK2_L)
+<span class="ln">21812</span> || (m_pgmEnv.Move_PosFlag == MOVE_POSITION_NONE))
+     <span class="cm">→ 좌측 눈금(PosSeq_X_Left, PosSeq_Y_Left) 및 s_Station_Point_L 검색!</span>
+else
+     <span class="cm">→ 우측 눈금(PosSeq_X_Right, PosSeq_Y_Right) 및 s_Station_Point_R 검색!</span></pre>
+<div class="warn"><span class="tag r">중요 동작 특성</span> <code>Move_PosFlag</code>가 <code>NONE(0)</code>인 초기/대기 상태에서는 <b>무조건 좌측(Left) 눈금 기준으로 <code>Bay_No, Level_No, St_No</code>를 산출</b>합니다! 우측 전용 스테이션(<code>ForkDepth &gt; 0</code>)으로 가려면 작업 접수(<code>SRM_Fork_Work_Cmd:46806</code>)나 수동 조작에서 <code>Move_PosFlag = MOVE_POSITION_FORK1_R</code>이 세팅되어야 우측 스테이션 테이블을 타게 됩니다(그래서 <code>Check_Fork_Out_Enable_State:11834</code> 주석에 "정위치 플래그 안 보고 위치값으로 직접 확인하는 이유"가 적혀 있는 것입니다!).</div>
+
+<h3>2-2. 인덱스 → Bay / Level 번호 환산 공식</h3>
+<div class="flow">① 부팅 시 PosSeq 배열에서 CellConfig.BayPos[0] 과 최초로 일치하는 인덱스를 s_Bay_Start 로 저장
+   마찬가지로 CellConfig.LvPos[0] 과 최초로 일치하는 인덱스를 s_Lv_Start 로 저장
+
+② 주기마다 이진탐색 결과 Pos_X, Pos_Y 를 얻은 뒤:
+   Bay_No   = (Pos_X == s_Bay_Start) ? 1 : (Pos_X - s_Bay_Start + 1)   (상한: BayCount 클램프)
+   Level_No = (Pos_Y >= s_Lv_Start)  ? (Pos_Y - s_Lv_Start + 1) : 1
+
+③ 스테이션 매칭:
+   s_Station_Point 테이블을 순회하며
+   (Pos_X == table[i].x_idx) && (table[i].y_from <= Pos_Y <= table[i].y_to) 이면 St_No = table[i].st_no</div>
+
+<h2>3. 2단계 상세: Check_Travel_Hoist_Position_State() 정위치 판정 수식</h2>
+
+<h3>3-1. 스테이션 위일 때 Row / Bay / Level 소거 분기 (14958~14989행)</h3>
+<ul>
+<li>일반 현장 및 한국타이어 TP2의 <code>GT_LOT1~4, PCR_MOLD</code>: <code>if (m_St.PosFork1.St_No &gt; 0) { Row_ID = 0; Bay_No = 0; Level_No = 0; }</code> → 지상반에 <b>스테이션 번호만</b> 보고하고 셀 번호는 0으로 지웁니다.</li>
+<li>한국타이어 TP2의 나머지 Group_ID(<code>TBR_SIDEWALL</code> 등): <code>NOP</code> → 스테이션 위에서도 인접 <code>Row/Bay/Level</code> 번호를 유지한 채 보고합니다.</li>
+</ul>
+
+<h3>3-2. 정위치 허용 대역 &amp; 히스테리시스(Hysteresis) 공식</h3>
+<p>기계가 멈춰 있는 상태(<code>MoveFlag == 0</code>)에서만 켜지며, 이동 중(<code>MoveFlag == 1</code>)에는 모든 정위치 비트를 즉시 <code>0</code>으로 끕니다.</p>
+
+<table>
+<tr><th>상황</th><th>정위치 목표점 (<code>Com</code>)</th><th>진입 대역 (비트가 0일 때)</th><th>유지 대역 (비트가 이미 1일 때)</th></tr>
+<tr><td><b>스테이션 주행</b><br>(<code>St_No &gt; 0</code>)</td><td><code>StationSet[st].InPosition.TravPos</code></td><td><code>Com ± Trav_Tol</code></td><td>상한: <code>Com + Trav_Tol</code> (※ 15047행 상한엔 Hysteresis 누락!)<br>하한: <code>Com - Trav_Tol - Trav_Hys</code></td></tr>
+<tr><td><b>스테이션 승강 상위치</b></td><td><code>StationSet[st].InPosition.LiftPos + StationSet[st].LevelUpOffset</code></td><td><code>Com ± Lift_Tol</code></td><td><code>Com ± (Lift_Tol + Lift_Hys)</code><br><span class="tag r">버그 관찰</span> 15102행에서 우측 스테이션도 <code>Bit.LiftUp_Left</code>만 검사해 우측 히스테리시스 미적용!</td></tr>
+<tr><td><b>스테이션 승강 하위치</b></td><td><code>StationSet[st].InPosition.LiftPos + StationSet[st].LevelDnOffset</code></td><td><code>Com ± Lift_Tol</code></td><td><code>Com ± (Lift_Tol + Lift_Hys)</code> (마찬가지로 15143행 <code>LiftDown_Left</code>만 검사)</td></tr>
+<tr><td><b>랙 셀 주행 (좌/우 독립)</b><br>(<code>St_No == 0</code>)</td><td>좌: <code>CellConfig_Left.BayPos[Bay-1] + Offset.Trav_Left</code><br>우: <code>CellConfig_Right.BayPos[Bay-1] + Offset.Trav_Right</code></td><td><code>Com ± Trav_Tol</code></td><td><code>Com ± (Trav_Tol + Trav_Hys)</code><br>→ 좌/우 각각 계산해 피치가 같으면 <code>Trav_Left</code>와 <code>Trav_Right</code>가 동시에 1이 됨!</td></tr>
+<tr><td><b>랙 셀 승강 상위치 (좌/우)</b></td><td><code>CellConfig_*.LvPos[Lv-1] + LiftDrive.LevelUpOffset + Offset.Lift_*</code></td><td><code>Com ± Lift_Tol</code></td><td><code>Com ± (Lift_Tol + Lift_Hys)</code> → <code>LiftUp_Left / LiftUp_Right = 1</code></td></tr>
+<tr><td><b>랙 셀 승강 하위치 (좌/우)</b></td><td><code>CellConfig_*.LvPos[Lv-1] + LiftDrive.LevelDnOffset + Offset.Lift_*</code></td><td><code>Com ± Lift_Tol</code></td><td><code>Com ± (Lift_Tol + Lift_Hys)</code> → <code>LiftDown_Left / LiftDown_Right = 1</code></td></tr>
+</table>
+
+<div class="good"><b>핵심 통찰 — 정위치 비트는 원래부터 "절대좌표(mm) 직접 비교"였다!</b><br>
+위 표를 자세히 보세요. 2단계 정위치 비트 판정(<code>Check_Travel_Hoist_Position_State</code>)은 <code>PosSeq</code> 배열을 전혀 쓰지 않고 <b>원본 절대좌표(<code>BayPos</code>, <code>LvPos</code>, <code>StationSet.InPosition</code>) + 오프셋 ± 허용오차</b>로 비교합니다!<br>
+다만 "몇 번 배열 원소(<code>Bay-1</code>, <code>Lv-1</code>, <code>St-1</code>)를 꺼내 비교할지"를 1단계(<code>Site_N</code> 함수)가 건네주기 때문에, 1단계에서 인덱스가 1칸이라도 밀리면 2단계가 엉뚱한 셀 좌표와 비교해 정위치 비트가 영원히 안 켜지게 되는 구조입니다.</div>
+
+<div class="nav">
+  <a href="05_PosSeq_배열생성과_이진탐색.html">← 05. PosSeq와 이진탐색</a>
+  <span>06 / 10장</span>
+  <a href="07_크레인제어로직_영향도_자동_수동_안전.html">07. 크레인 제어로직 영향도 →</a>
+</div>
+</body></html>

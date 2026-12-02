@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>08. 현행 방식 문제 진단 — 왜 스테이션 위치를 하드코딩하게 되었나?</title>
+<link rel="stylesheet" href="style.css"></head><body>
+<div class="nav">
+  <a href="07_크레인제어로직_영향도_자동_수동_안전.html">← 07. 크레인 제어로직 영향도</a>
+  <span>08 / 10장</span>
+  <a href="09_신규아이디어_크로스체크_절대위치정렬방식.html">09. 신규 아이디어 크로스체크 →</a>
+</div>
+
+<h1>08. 현행 방식 문제 진단 — 왜 스테이션 위치를 하드코딩하게 되었나?</h1>
+<p class="meta">관련 소스: <code>Core/Src/dev_SRM.c</code> <code>Site_5</code>(15661행), <code>Site_8</code>(16600행), <code>Site_10</code>(17732행), <code>Site_13</code>(19650행), <code>Site_17</code>(21483행)</p>
+
+<div class="note"><b>핵심 질문에 대한 정면 해답</b><br>
+<i>"스테이션과 베이·레벨을 따로따로 구분해서 저장해 놨는데, 왜 스테이션 위치 파악을 위해 또 하드코딩하는 이상한 방식으로 쓰고 있는가?"</i><br>
+결론부터 말하면, <b>저장할 때는 분리해 놓고 런타임 눈금(<code>PosSeq</code>)을 만들 때 태그(정체) 없이 한 배열에 섞어 버렸기 때문</b>입니다. 아래 실제 코드 증거 4건을 보면 왜 현장마다 코드가 깨지고 하드코딩이 증식했는지 100% 이해됩니다.</div>
+
+<h2>1. 구조적 모순의 근원 (Root Cause)</h2>
+<div class="flow">[저장소(Flash) — 잘 분리되어 있음!]
+   m_ExtSEnv0.CellConfig  : 랙 격자 (Bay X좌표 배열, Level Y좌표 배열)
+   m_ExtSEnv1.StationEnv  : 스테이션 점 (TravPos, LiftPos, 좌/우 ForkDepth)
+
+          │  Create_Reference_Position() (10869행) — ★ 여기서 첫 단추를 잘못 꿸!
+          ▼
+[런타임 눈금(PosSeq_X) — 정체(Tag)를 지운 채 숫자만 한 통에 섞어서 정렬·중복제거!]
+   PosSeq_X = sort_unique( ManualStart + BayPos[] + Station.TravPos[] + ManualEnd )
+   PosSeq_Y = sort_unique( ManualStart + LvPos[]                      + ManualEnd )  ← Y엔 Station 안 넣음!
+
+          │  인덱스 빼기 공식으로 Bay 번호를 구하려 함:  Bay = Pos_X - s_Bay_Start + 1
+          ▼
+   💥 현장에 "인랙 스테이션 / 복층 스테이션 / 돌출 스테이션"이 등장하는 순간 공식 붕괴!</div>
+
+<h2>2. 실제 소스코드에서 적발된 4가지 붕괴 증거 (<span class="tag">사실</span>)</h2>
+
+<h3>증거 ① [Site_13 : TBR MOLD] 인랙 스테이션이 끼어들자 Bay 번호가 밀려 수동 계단 보정!</h3>
+<p>랙 중간(예: Bay 6과 Bay 7 사이, Bay 10과 Bay 11 사이)에 컨베이어 스테이션이 들어오면 <code>PosSeq_X_Right</code>에 스테이션 눈금이 끼어들면서 그 뒤쪽 모든 Bay의 인덱스가 1씩 커집니다. 이를 막으려고 <code>dev_SRM.c:19671, 20064~20079</code>에 들어간 실제 코드를 보십시오:</p>
+<pre><span class="ln">19671</span>INT08U nDef_Station_Point_R[10][4] = { {7,0,0,1}, {8,0,0,1}, {12,0,0,2}, {13,0,0,2}, {42,0,0,3}, {43,0,0,3} ... };
+<span class="cm">// ... 중략 ...</span>
+<span class="ln">20064</span>if (m_pgmEnv.Pos_X_Right &lt;= 7)
+<span class="ln">20066</span>    nCurrent_Bay[RACK_RIGHT] = m_pgmEnv.Pos_X_Right - s_Bay_Start_R + 1;     <span class="cm">// 스테이션1 앞</span>
+<span class="ln">20068</span>else if ((m_pgmEnv.Pos_X_Right &gt;= 8) &amp;&amp; (m_pgmEnv.Pos_X_Right &lt;= 12))
+<span class="ln">20070</span>    nCurrent_Bay[RACK_RIGHT] = m_pgmEnv.Pos_X_Right - s_Bay_Start_R;         <span class="cm">// 스테이션1 뒤 (-1 보정!)</span>
+<span class="ln">20072</span>else if ((m_pgmEnv.Pos_X_Right &gt;= 13) &amp;&amp; (m_pgmEnv.Pos_X_Right &lt;= 42))
+<span class="ln">20074</span>    nCurrent_Bay[RACK_RIGHT] = m_pgmEnv.Pos_X_Right - s_Bay_Start_R - 1;     <span class="cm">// 스테이션2 뒤 (-2 보정!)</span>
+<span class="ln">20076</span>else
+<span class="ln">20078</span>    nCurrent_Bay[RACK_RIGHT] = m_pgmEnv.Pos_X_Right - s_Bay_Start_R - 2;     <span class="cm">// 스테이션3 뒤 (-3 보정!)</span></pre>
+<div class="bad">만약 현장에서 시운전자가 Vexi로 스테이션 주행 좌표를 몇 mm 옮기다가 인접 Bay 좌표와 같아져 중복 제거되거나 순서가 바뀌면, 저 <code>7, 8, 12, 13, 42, 43</code> 상수가 전부 틀어져 <b>30개 넘는 베이 번호가 한꺼번에 밀립니다!</b></div>
+
+<h3>증거 ② [Site_8 : 자동 매칭 시도] 1층 스테이션만 가정해 복층에서 실패!</h3>
+<p><code>Site_8</code>(16839~16845행)은 하드코딩을 피하려고 <code>StationSet[i].InPosition.TravPos == PosSeq_X[j]</code>로 X 인덱스를 자동 탐색했습니다. 그런데 Y축에는 스테이션 좌표를 안 넣었으니 Y 범위를 무조건 <code>s_Lv_Start ~ s_Lv_Start</code>(1단 높이)로 박아 버렸습니다:</p>
+<pre><span class="ln">16841</span>s_Station_Point_R[i][0] = j;            <span class="cm">// X 눈금 인덱스</span>
+<span class="ln">16842</span>s_Station_Point_R[i][1] = s_Lv_Start_R; <span class="cm">// ★ 무조건 1단 시작 인덱스 고정!</span>
+<span class="ln">16843</span>s_Station_Point_R[i][2] = s_Lv_Start_R; <span class="cm">// ★ 무조건 1단 시작 인덱스 고정!</span></pre>
+<p>결과: 2층·3층에 출고 컨베이어 스테이션이 있는 현장에선 크레인이 2층 스테이션에 정확히 서 있어도 <code>Pos_Y != s_Lv_Start</code>라서 <b>영원히 스테이션 번호가 안 뜨는 사태</b>가 발생했습니다.</p>
+
+<h3>증거 ③ [Site_10 / Site_17] 복층 스테이션 때문에 Y 범위 하드코딩 부활!</h3>
+<ul>
+<li><code>Site_10</code>(GT Lot4, 18061행 주석: <i>"좌측 2, 3층에 스테이션이 있음"</i>)은 Y 눈금 비교 루프를 억지로 짜 넣었고,</li>
+<li><code>Site_17</code>(TBR SIDEWALL, 21501~21508행)은 아예 포기하고 <code>{10, 2, 3, 6}</code> (X눈금 10번, Y눈금 2~3번일 때 스테이션 6번)처럼 2차원 인덱스 표를 다시 통째로 상수 배열에 박아 넣었습니다.</li>
+</ul>
+
+<h3>증거 ④ [Site_5 / Site_10 주석] 랙 바깥 전용 스테이션은 승강 꼭대기에 있어도 St_No를 원함!</h3>
+<p>18072행 주석: <i>"승강 위치와 상관없이 Station 1로 처리해야 함. Y 위치값 끝을 255로 변경처리."</i> (<code>Site_5</code>도 <code>{1, 3, 255, 1}</code> 사용).<br>
+랙 바깥(홈 위치)에 돌출된 전용 스테이션 칼럼에서는 리프트가 5층 높이에 떠 있어도 지상반은 "현재 주행 위치 = 스테이션 1 구역(<code>St_No=1</code>)"으로 보이길 원합니다(단, 정위치 비트 <code>LiftUp/Down</code>은 실제 스테이션 높이에 내려왔을 때만 켜짐). 반면 랙 안에 박힌 인랙 스테이션(예: Bay 10의 1단만 스테이션이고 2~8단은 랙 셀)에서는 5층으로 올라갔을 때 <code>St_No</code>가 뜨면 안 되고 <code>Bay 10, Lv 5</code>가 떠야 합니다!</p>
+
+<h2>3. 현행 방식의 비효율 요약표</h2>
+<table>
+<tr><th>항목</th><th>현행 코드 상태</th><th>실제 피해</th></tr>
+<tr><td>코드 중복 용량</td><td><code>Check_Trav_Lift_Position_No_Site_*</code> 10벌 ≈ <b>41.8 KB</b><br>+ <code>Ctr_Trav/Lift_Manual_Pos_Site_*</code> 10벌 수만 줄</td><td>2025.12.24 실제로 Flash 용량 부족으로 기존 납품처 4곳 코드를 삭제함 (22067행 주석)</td></tr>
+<tr><td>연산 낭비·결합</td><td>1단계에서 합산 눈금 이진탐색 → 2단계에서 원본 배열 다시 조회 + 매 주기 SPI Flash 읽기 반복</td><td>불필요한 SPI 트랜잭션 반복, 1단계와 2단계 판정 불일치 가능성</td></tr>
+<tr><td>유지보수성</td><td>Vexi에서 랙/스테이션 좌표만 바꿨는데 펌웨어를 다시 빌드해야 하는 경우가 발생</td><td>"파라미터화(Vexi 설정)"의 존재 목적 자체가 훼손됨</td></tr>
+</table>
+
+<div class="good"><b>사용자 진단의 정확성 확인</b><br>
+<i>"스테이션과 베이·레벨을 따로 구분해 놨음에도 스테이션 위치를 하드코드하는 아주 이상한 방식"</i>이라는 지적은 100% 사실이며, 그 원인은 <b>① Bay 배열에 Station 좌표를 섞어 넣은 것</b>과 <b>② "랙 바깥 전용 스테이션"과 "랙 내부 인랙/복층 스테이션"을 구분하는 기하학적 판정 규칙 대신 눈금 번호 하드코딩으로 때운 것</b> 두 가지로 압축됩니다.</div>
+
+<div class="nav">
+  <a href="07_크레인제어로직_영향도_자동_수동_안전.html">← 07. 크레인 제어로직 영향도</a>
+  <span>08 / 10장</span>
+  <a href="09_신규아이디어_크로스체크_절대위치정렬방식.html">09. 신규 아이디어 크로스체크 →</a>
+</div>
+</body></html>

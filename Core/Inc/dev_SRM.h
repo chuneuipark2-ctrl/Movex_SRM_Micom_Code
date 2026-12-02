@@ -1632,9 +1632,9 @@ typedef struct tagHMI_Com  HMI_Com;
 #define DEF_LIFT_MANUAL_STOP_DELAY			(100)
 #define DEF_FORK_MANUAL_STOP_DELAY			(100)
 
-#define DEF_TRAV_MOVE_SYNCTIME_OFFSET		(2300)	// ms
+#define DEF_TRAV_MOVE_SYNCTIME_OFFSET		(20)	// ms
 //#define DEF_TRAV_MOVE_SYNCTIME_OFFSET		(3000)	// ms
-#define DEF_LIFT_MOVE_SYNC_OFFSET		(-2000)	// ms
+#define DEF_LIFT_MOVE_SYNC_OFFSET		(-20)	// ms
 
 #define DEF_TRAV_BRAKE_ON_DELAY			(10)	// second
 #define DEF_LIFT_BRAKE_ON_DELAY			(10)	// second

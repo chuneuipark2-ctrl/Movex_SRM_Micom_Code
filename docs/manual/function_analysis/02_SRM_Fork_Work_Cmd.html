@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>SRM_Fork_Work_Cmd 분석</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+<div class="nav"><a href="index.html">← 목차</a></div>
+<h1>SRM_Fork_Work_Cmd() — 지상반 작업명령 접수 창구</h1>
+<p class="meta">대상: <code>Core/Src/dev_SRM.c</code> 46003~46875행 (약 870줄) · 함수 크기(ELF): 0x104C = 4,172 byte · 원본 코드 수정 없음(읽기 전용 분석)</p>
+
+<div class="note"><b>한 줄 요약</b><br>
+지상반(WCS/PLC)이 보낸 <b>작업 한 건</b>을 ① 받아도 되는 상태인지 검사하고 ② Cell/Station 을 주행·승강 좌표(mm)로 풀어서 ③ 작업 큐 <code>m_WorkData[]</code> 에 스텝으로 쌓고 ④ <code>m_St.ForkWork</code> 에 작업번호와 상태를 기록하고 ⑤ <code>SRM_RunMode = RUN_SEQ_START</code> 로 실행을 시작시키는 <b>"접수까지만" 하는 함수</b>입니다. 실제 이동·포크 동작은 RunMode 시퀀스가 합니다.</div>
+
+<h2>1. 호출 경로와 사용법</h2>
+<div class="flow">지상반 0x41 패킷 ──► com_tml.c (2520~2660)  사전검사: CheckCmdCellPosition / Check_Order_Prohibit_Rack / Check_Order_Special_Rack
+                                      │ accept[0]==0 이면
+                                      ▼
+                         SRM_Fork_Work_Cmd((WorkCmdSTR*)pCmd)        ◄── com_tml.c 2665
+                                      │ return 값 = ret_value[0]  → 응답 패킷(0xC1)으로 지상반에 회신
+                                      ▼
+   m_WorkData[] 큐 적재 + m_St.ForkWork 기록 + BKSRAM 백업 + SRM_RunMode = RUN_SEQ_START
+                                      ▼
+              (이후) SRM_Machine_Run_Process → Auto_Ctr_Travel / Lift / Fork → 인버터 PDO
+
+데모 모드: dev_SRM.c 67170 등에서 nDemoCmd 를 채워 같은 함수를 직접 호출</div>
+
+<h3>입력 구조체 (User_Define.h 1202~1219)</h3>
+<table>
+<tr><th>필드</th><th>의미</th></tr>
+<tr><td><code>OrderCode</code></td><td>0x01 이동 · 0x12 입고 · 0x13 출고 · 0x14 랙간반송 · 0x15 스테이션간 · 0x16 랙목적지변경 · 0x17 스테이션목적지변경 · 0x1A 스티키</td></tr>
+<tr><td><code>OperationFlag</code></td><td>bit0: 화물 체크 생략 / bit1: PLC 인터락 미사용 / bit2: 승강 오프셋·BKSRAM 백업 생략 등</td></tr>
+<tr><td><code>Fork[2].WorkNum</code></td><td><b>작업번호</b> (0 이면 거부). 실제로는 Fork[0] 만 사용 (<code>POS_FORK_1 = 0</code>)</td></tr>
+<tr><td><code>Fork[].FromCell / ToCell</code></td><td>Station / Row / Bay / Level (CellPosSTR)</td></tr>
+<tr><td><code>Fork[].Good_Type</code></td><td>화물 종류</td></tr>
+</table>
+
+<h2>2. 함수 구조 지도</h2>
+<table>
+<tr><th>구간</th><th>행</th><th>하는 일</th></tr>
+<tr><td><span class="tag">A</span>게이트</td><td>46036~46204</td><td>자동모드 아니면 <code>NON_AUTOMATIC_MODE</code>, (이동·목적지변경 외) StartOn 꺼져 있으면 <code>NON_ONLINE</code></td></tr>
+<tr><td><span class="tag o">A-1</span>목적지변경 조기 return</td><td>46040~46181</td><td>큐를 새로 쌓지 않고 <code>m_St.ForkWork</code> 를 STOP/RX 로 되돌리고 BKSRAM 저장 후 return</td></tr>
+<tr><td><span class="tag">B</span>기본 검증</td><td>46211~46226</td><td><code>WorkNum==0</code> → <code>JOB_NUMBER_ABNORMAL</code> / <code>SRM_RunMode</code> 진행 중 → <code>EXECUTING_PREVIOUS_COMMAND</code></td></tr>
+<tr><td><span class="tag">C</span>좌표 변환·범위 검사</td><td>46228~46695</td><td>OrderCode 별로 Cell → <code>from/to_tpos, from/to_lpos, depth, is_sta</code>. 오프셋 가산, <code>ManualDrive.StartPos/EndPos</code> 범위 체크</td></tr>
+<tr><td><span class="tag">D</span>큐 적재</td><td>46702~46748</td><td><code>Store_Work_Data_Fix / _1</code> 로 <code>m_WorkData[m_WorkCnt++]</code></td></tr>
+<tr><td><span class="tag">E</span>실행 트리거</td><td>46750~46841</td><td>상태 기록, 목표 Cell 표시, <code>SRM_RunMode = RUN_SEQ_START</code>, BKSRAM 백업</td></tr>
+<tr><td>return</td><td>46872</td><td><code>error[POS_FORK_1]</code> (0 = 접수 성공)</td></tr>
+</table>
+
+<h3>OrderCode 별 큐에 쌓이는 스텝</h3>
+<table>
+<tr><th>OrderCode</th><th>적재 스텝</th><th>상태 기록 함수/공정</th></tr>
+<tr><td>MOVE (0x01)</td><td><code>WORK_MOVE_ONLY</code> 1개 (<code>Store_Work_Data_Fix</code>)</td><td><code>Store_Fork_WorkStatus(..., DOING, CMD_MOVE_STEP_RX)</code> → <code>WorkNum_Move</code> 사용</td></tr>
+<tr><td>STORE / UNSTORE / RACK_TO_RACK / STATION_TO_STATION</td><td><code>WORK_FORK1_GET</code>(From) + <code>WORK_FORK1_PUT</code>(To) 2개</td><td><code>(..., DOING, CMD_FORK_STEP_RX)</code> → <code>WorkNum_Fork</code> 사용</td></tr>
+<tr><td>RACK_CHG_DST / STATION_CHG_DST</td><td>PUT 1개 (조기 return 후 SRM_Start_On 등에서 재개되는 경로도 있음)</td><td>A-1 에서 STOP/RX 로 기록</td></tr>
+<tr><td>STICKY (0x1A)</td><td><code>WORK_FORK1_STICKY</code> 1개 (From 위치)</td><td>Fork 계열과 동일</td></tr>
+</table>
+
+<h2>3. 핵심 코드 읽기</h2>
+<h3>3-1. 목적지변경 허용 조건 — 작업번호가 "열쇠"</h3>
+<pre>
+<span class="ln">46047 </span>if ((pCmd-&gt;Fork[POS_FORK_1].WorkNum) &amp;&amp; (m_St.ForkWork[POS_FORK_1].WorkNum_Fork == 0))
+<span class="ln">46050 </span>    nCheck_RackChange_Enable = 1;   <span class="cm">// 지상반은 번호를 줬는데 SRM 은 아직 안 받은 경우</span>
+<span class="ln">46054 </span>if (m_St.ForkWork[POS_FORK_1].WorkNum_Fork == pCmd-&gt;Fork[POS_FORK_1].WorkNum)
+<span class="ln">46056 </span>    nCheck_RackChange_Enable = 1;   <span class="cm">// 지금 들고 있는 작업과 같은 번호일 때만 변경 허용 (꼬임 방지)</span>
+</pre>
+
+<h3>3-2. 큐 적재 (D)</h3>
+<pre>
+<span class="ln">46719 </span>if (pCmd-&gt;Fork[POS_FORK_1].WorkNum)
+<span class="ln">46721 </span>{
+<span class="ln">46722 </span>    Store_Work_Data_1(from_tpos, from_lpos, WORK_FORK1_GET, from_is_sta, &amp;fp, CMD_FORK_STEP_MOVING_FROM, from_depth, 0, Good_Type, OperationFlag);
+<span class="ln">46725 </span>    Store_Work_Data_1(to_tpos,   to_lpos,   WORK_FORK1_PUT, to_is_sta,   &amp;tp, CMD_FORK_STEP_MOVING_TO,   to_depth,   0, Good_Type, OperationFlag);
+<span class="ln">46728 </span>    run_process = 1;
+<span class="ln">46729 </span>}
+</pre>
+
+<h3>3-3. 실행 트리거 + 정전 백업 (E)</h3>
+<pre>
+<span class="ln">46820 </span>m_pgmEnv.SRM_RunMode = RUN_SEQ_START;
+<span class="ln">46822 </span>if (pCmd-&gt;OperationFlag &amp; 0x04) { NOP; }
+<span class="ln">46826 </span>else {
+<span class="ln">46830 </span>    if (pCmd-&gt;OrderCode != ORDER_CODE_MOVE) nBackup_Work = 1;     <span class="cm">// MOVE 는 백업 안 함</span>
+<span class="ln">46834 </span>    memcpy(&amp;m_BKSram.WorkInfo.WorkSt[POS_FORK_1], &amp;m_St.ForkWork[POS_FORK_1], sizeof(WorkInfoSTR) * 2);
+<span class="ln">46835 </span>    memcpy(&amp;m_BKSram.WorkInfo.WorkCmd, pCmd, sizeof(WorkCmdSTR));
+<span class="ln">46836 </span>    saveBKSramBlock(&amp;m_BKSram.WorkInfo, sizeof(SaveWorkSTR));
+<span class="ln">46837 </span>}
+</pre>
+
+<h2>4. 왜 "작업번호"를 같이 받는가 (큐와 상태 레코드의 분리)</h2>
+<div class="flow">  m_WorkData[]  (작업 큐, RAM)                m_St.ForkWork[]  (작업 신원/상태, 0x30 으로 보고 + BKSRAM 백업)
+  ──────────────────────────                ─────────────────────────────────────────────
+  TravPos, LiftPos                           WorkNum_Fork / WorkNum_Move   ◄── 작업번호
+  ForkAct (GET/PUT/MOVE/STICKY)              OrderCode_Fork
+  Step, ForkDepth                            OrderStatus  (NONE/DOING/FAIL/COMPLETE/STOP)
+  TargetPos(Cell), GoodsType                 OrderProcess (RX → MOVING_FROM → ... → UNLOADED)
+  Not_Check_Goods 등 플래그                  From_Cell / To_Cell
+
+  "어디로 가서 무엇을 해라"                  "이 작업은 누구(번호)이며 지금 어디까지 했나"
+  (번호 없음 — Store_Work_Data_1 인자에 WorkNum 없음)</div>
+<p>인버터 PDO (<code>Store_SRM_RxPDO</code>) 는 "이 순간 어떤 동작을 시킬지" 만 전달하지만, 작업번호는 <b>지상반과 SRM 이 같은 작업을 가리키는 식별자(key)</b> 입니다.</p>
+<table>
+<tr><th>용도</th><th>근거 코드</th></tr>
+<tr><td>작업 유효/삭제 표시 (0 = 없음)</td><td><code>WorkNum==0</code> → 거부 (46211), 큐 적재도 <code>if (WorkNum)</code> 안에서만 · <code>Delete_ForkWorkInfo</code> 가 <code>WorkNum_Fork=0</code></td></tr>
+<tr><td>상태 보고의 키</td><td><code>Store_Fork_WorkStatus</code> (44945~) → 0x30 응답 · 명령 응답에도 WorkNum 에코 (com_tml.c 2680)</td></tr>
+<tr><td>목적지변경 대상 식별</td><td>현재 작업번호와 같을 때만 허용 (46054)</td></tr>
+<tr><td>정전/재기동 복구</td><td>BKSRAM 에 WorkNum+WorkCmd 저장 → 재기동 후 <code>SRM_Start_On</code> (47205 부근) 이 <code>WorkNum_Fork &amp;&amp; OrderCode_Fork</code> 로 재개/완료 판단 · main.c 465</td></tr>
+<tr><td>알람 이력</td><td>alarm.c 398: <code>WorkNo = m_St.ForkWork[0].WorkNum_Fork</code></td></tr>
+<tr><td>Move 와 Fork 작업 분리</td><td><code>Store_Fork_WorkStatus</code> 가 MOVE 이면 <code>WorkNum_Move</code>, 아니면 <code>WorkNum_Fork</code> 에 저장</td></tr>
+</table>
+
+<h2>5. 에러 반환 맵 (이 함수 + 사전검사)</h2>
+<table>
+<tr><th>반환</th><th>발생 조건</th></tr>
+<tr><td><code>COMMAND_ERROR_NON_AUTOMATIC_MODE</code></td><td>자동모드 아님</td></tr>
+<tr><td><code>COMMAND_ERROR_NON_ONLINE</code></td><td>StartOn 꺼짐 (이동/목적지변경 제외)</td></tr>
+<tr><td><code>COMMAND_ERROR_JOB_NUMBER_ABNORMAL</code></td><td>WorkNum == 0</td></tr>
+<tr><td><code>COMMAND_ERROR_EXECUTING_PREVIOUS_COMMAND</code></td><td><code>SRM_RunMode</code> 동작 중 또는 이전 작업 DOING</td></tr>
+<tr><td><code>COMMAND_ERROR_NOT_WITHIN_THE_SET_RANGE</code></td><td>Bay/Level/Row/Station 설정 범위 밖</td></tr>
+<tr><td><code>COMMAND_ERROR_TRAVEL_POSITION_IS_OUT_OF_SET_RANGE</code> / <code>..LIFT..</code></td><td>변환 좌표가 ManualDrive Start~End 밖</td></tr>
+<tr><td><code>COMMAND_ERROR_FALUT_STATE</code></td><td>화물 감지 상태가 명령과 불일치 (OperationFlag bit0 이면 생략)</td></tr>
+<tr><td><code>COMMAND_ERROR_RACK_POSITION_BLANK</code> / <code>STATION_POSITION</code></td><td>목적지변경 시 Cell/Station 값 공백·범위 이상</td></tr>
+<tr><td><code>COMMAND_ERROR_DENIED_RACK_CHG</code></td><td>목적지 변경 불가(포크 위치 조건 불충족 등)</td></tr>
+<tr><td><code>COMMAND_ERROR_CMD_NO_DEFINE</code></td><td>정의되지 않은 OrderCode</td></tr>
+</table>
+
+<h2>6. 읽을 때 알아둘 점 / 이상 징후</h2>
+<ul>
+<li><b>함수가 긴 이유</b>: OrderCode 4종(이동 / 입출고·반송 / 목적지변경 / 스티키) 각각에서 From·To 의 Cell→좌표 변환(Row 검사, 오프셋, 범위 체크)이 거의 복붙으로 반복됨.</li>
+<li><b>이중 포크 흔적</b>: <code>from_tpos[2]</code> 같은 2칸 배열은 포크 2개 대응 구조의 흔적이며 실제로는 <code>[POS_FORK_1]</code> 만 사용.</li>
+<li class="x"><b>관찰된 비일관</b>: GET 적재는 <code>pCmd-&gt;Fork[POS_FORK_1].Good_Type</code> 인데 PUT 적재(46725, 46734)는 <code>pCmd-&gt;Fork[1].Good_Type</code>. <code>POS_FORK_1 = 0</code> 이므로 PUT 은 2번째 포크 슬롯의 값을 읽음 (단일 포크에서는 보통 0). 의도된 것인지는 확인 필요.</li>
+<li><b>주석 인코딩</b>: 46183~46187, 46509~46514 부근 주석은 한글이 깨져 있음(코드 동작과 무관).</li>
+<li><b>중복 구간</b>: <code>SRM_Start_On</code> 의 재시작 경로(47200~47500)가 이 함수와 비슷한 변환·적재 코드를 한 번 더 가지고 있음.</li>
+<li>접수 시점에는 큐만 준비하고 <code>m_St.ForkWork</code> 를 <code>DOING / RX</code> 로 바꾸는 것은 <code>m_WorkCnt &gt; 0</code> 일 때뿐 (46752).</li>
+</ul>
+
+<div class="nav"><a href="index.html">← 목차</a></div>
+</body></html>

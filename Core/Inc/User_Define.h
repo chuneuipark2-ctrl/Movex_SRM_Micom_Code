@@ -170,6 +170,7 @@
 // 프로젝트 코드
 #define MOVEX_RND							("A00002")		// 현대무벡스 청라 쇼품
 #define HANKOOK_TIRE_TP2					("E13398")		// 2025.07.07 HankookTire TP2
+#define TEST_PCE                            ("PCETT")       // 2026.12.01 TEST PCE Mode
 
 #define YUHAN_CORPORATION_OSONG_PLANT		("F10328")		// 2026.04.22 유한양행 오송공장 
 #define NATURE_AND_PEOPLE_CORPORATION		("F10339")		// 2026.04.30 자연과 사람들
@@ -557,9 +558,9 @@ struct __attribute__((__packed__)) tagDevStatus
 	DeviceLINK			mLinkStatus;
 
 	INT08U				Reserved4[29];
+
 };
 typedef struct tagDevStatus  DevStatusSTR;
-
 //////////////////////////////////////////////////////////////////////////////////
 
 struct __attribute__((__packed__)) tagControl
@@ -3618,19 +3619,19 @@ typedef struct tagGraphLog  GraphLogSTR;
 
 extern INT16U				m_run_pgm_mode;
 
-extern ExtFlashSEnv			m_ExtSEnv;
-extern ExtFlashSEnv0		m_ExtSEnv0;
-extern ExtFlashSEnv1		m_ExtSEnv1;
-extern ExtFlashSEnv2		m_ExtSEnv2;
+extern ExtFlashSEnv			m_ExtSEnv;         // 외부 메모리   [전원 꺼져도 유지]
+extern ExtFlashSEnv0		m_ExtSEnv0;        // 외부 메모리 0 [전원 꺼져도 유지]
+extern ExtFlashSEnv1		m_ExtSEnv1;        // 외부 메모리 1 [전원 꺼져도 유지]
+extern ExtFlashSEnv2		m_ExtSEnv2;        // 외부 메모리 2 [전원 꺼져도 유지]
 
-extern DevStatusSTR			m_DevStatus;
-extern StatusSTR			m_St;			// SRM 상태 구조체
-extern BKSRamSTR			m_BKSram;
-extern PGMEnvSTR			m_pgmEnv;
-extern TestStatusSTR		m_TestStatus;
-extern InvertorInfoSTR		m_Invertor_Info;
+extern DevStatusSTR			m_DevStatus;       // 장치 정의 상태                  VEXI 정의(펌웨버 VER, 설정시간등
+extern StatusSTR			m_St;			   // SRM 상태 구조체                SRM 상태정의(인버터상태, HMI상태등)
+extern BKSRamSTR			m_BKSram;          // 휘발성 메모리                   알람로그 같은 것들
+extern PGMEnvSTR			m_pgmEnv;          // 프로그램 내부 저장변수
+extern TestStatusSTR		m_TestStatus;      // 테스트 상태 구조체
+extern InvertorInfoSTR		m_Invertor_Info;   // 인버터 정보
 
-extern DIO_SetInfoSTR		m_DIO_SetInfo;
+extern DIO_SetInfoSTR		m_DIO_SetInfo;     // 지상반 DIO 세팅
 
 extern GraphLogSTR        m_GraphLog;
 

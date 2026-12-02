@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>07. 스태커 크레인 제어 로직에 미치는 5대 영향도</title>
+<link rel="stylesheet" href="style.css"></head><body>
+<div class="nav">
+  <a href="06_실시간위치판정과_정위치비트.html">← 06. 실시간 위치판정</a>
+  <span>07 / 10장</span>
+  <a href="08_현행방식_문제진단_왜_스테이션을_하드코딩했나.html">08. 현행 방식 문제 진단 →</a>
+</div>
+
+<h1>07. 스태커 크레인 제어 로직에 미치는 5대 영향도</h1>
+<p class="meta">관련 소스: <code>Core/Src/dev_SRM.c</code> (11767~14700, 22218~29650, 45286~46845, 48874~51600행)</p>
+
+<div class="note">저장된 랙 데이터가 단순 표시용이 아니라 실제 크레인의 <b>명령 수락·목표 이동·포크 충돌 방지·수동 조작·소프트리밋</b>을 어떻게 직접 통제하는지 5개 경로별로 정리합니다.</div>
+
+<h2>경로 ① 작업 지령 수신 게이트 (사전 검증 3총사)</h2>
+<p>지상반이 <code>0x41(ORDER)</code>을 보내거나 데모 모드가 작업을 넣을 때, <code>SRM_Fork_Work_Cmd()</code> 호출 전에 3단 필터를 통과해야 합니다.</p>
+<table>
+<tr><th>검증 함수 (dev_SRM.c)</th><th>참조하는 랙 데이터</th><th>차단 규칙 및 알람</th></tr>
+<tr><td><code>CheckCmdCellPosition()</code><br>(50648~50955행)</td><td>· <code>Machine.mType.Fork_Type</code><br>· <code>RackConfig.BayCount / LvCount</code><br>· <code>StationEnv.TotalUseCnt</code><br>· <code>StationSet[n].Type</code></td><td>· <code>Row/Bay/Lv</code> 중 하나라도 0이면 <b>스테이션 지령</b>으로 간주 → <code>1 ≤ Station ≤ TotalUseCnt</code> 검사 + 입고(STORE) 시 <code>STATION_IN / IN_OUT</code>인지, 출고(UNSTORE) 시 <code>OUT / IN_OUT</code>인지 검사 (위반 시 <code>ERROR1_ORDER_ABNORMAL</code> 66-5, 66-6)<br>· 랙 지령이면 싱글딥 <code>Row 1~2</code> / 더블딥 <code>Row 1~4</code>, <code>1 ≤ Bay ≤ BayCount</code>, <code>1 ≤ Lv ≤ LvCount</code> 검사</td></tr>
+<tr><td><code>Check_Order_Prohibit_Rack()</code><br>→ <code>Check_Prohibit_Rack()</code><br>(50960~51440행)</td><td>· <code>m_ExtSEnv1.ProhibitRack</code><br>  (<code>Count</code>, <code>SetData[0..99]</code>)</td><td>· <b>와일드카드 지원!</b> <code>Bay_No==0</code>이면 해당 단 전체 금지, <code>Lv_No==0</code>이면 해당 베이 전체 금지, <code>Row_Apply==0</code>이면 모든 열 금지.<br>· 주의: 더블딥에서 <code>Row_Apply==2</code>(좌측 안쪽/싱글위치)가 금지면 바깥쪽인 <code>Row 1</code>도 포크가 통과 못 하므로 <b><code>Row 1, 2</code> 동시 차단</b>! (우측 <code>Row_Apply==3</code>도 <code>Row 3, 4</code> 동시 차단, 51047~51069행)</td></tr>
+<tr><td><code>Check_Order_Special_Rack()</code><br>→ <code>Check_Special_Rack()</code><br>(51449~51590행)</td><td>· <code>m_ExtSEnv1.SpecialRack</code><br>  (<code>Goods_Type</code> 비트마스크, <code>Row_No</code> 비트마스크)</td><td>· <code>Row_No</code>는 <code>cbits[0..3]</code> 비트마스크로 열을 지정하고, 지령의 <code>Good_Type &amp; SetData.Goods_Type == 0</code>이면 진입 거부!</td></tr>
+</table>
+
+<h2>경로 ② 자동운전 목표 좌표 산출 (SRM_Fork_Work_Cmd → RunMode)</h2>
+<div class="flow">[지령 입력: FromCell / ToCell]
+  ├─ 스테이션인 경우: get_station_position(Station - 1, &amp;trav, &amp;lift)  (45286행)
+  │     trav = StationSet[st].InPosition.TravPos
+  │     lift = StationSet[st].InPosition.LiftPos
+  │            + (GET이면 StationSet[st].LevelDnOffset / PUT이면 StationSet[st].LevelUpOffset)
+  │     depth = StationSet[st].ForkDepth  (음수=좌진출, 양수=우진출)
+  │     Move_PosFlag = (ForkDepth &lt; 0) ? MOVE_POSITION_FORK1_L : MOVE_POSITION_FORK1_R
+  │
+  └─ 랙 셀인 경우: Get_Cell_Position_Add_Offset_1(&amp;cell, &amp;trav, &amp;lift, &amp;depth) (45403행)
+        1) Read_CellOffset_Bay_Lv(Bay_ID, Level_ID, &amp;offset) 로 SPI Flash에서 8B 읽기
+        2) 좌측(싱글 Row1 / 더블 Row1,2):
+              trav  = CellConfig_Left.BayPos[Bay-1] + offset.Trav_Left
+              lift  = CellConfig_Left.LvPos[Lv-1]   + offset.Lift_Left
+              depth = ForkPosDepth.(mFHL 또는 mFEL) + offset.Fork_Left
+           우측(싱글 Row2 / 더블 Row3,4):
+              trav  = CellConfig_Right.BayPos[Bay-1] + offset.Trav_Right
+              lift  = CellConfig_Right.LvPos[Lv-1]   + offset.Lift_Right
+              depth = ForkPosDepth.(mFHR 또는 mFER)  + offset.Fork_Right
+        3) 작업 종류별 승강 오프셋 가산:
+              · GET(적재 도착): lift += LiftDrive.LevelDnOffset   (포크 진출 후 +(Up+|Dn|) 만큼 들어올림)
+              · PUT(이재 도착): lift += LiftDrive.LevelUpOffset   (포크 진출 후 -(Up+|Dn|) 만큼 내려놓음)
+              · MOVE(단순 이동): OperationFlag&amp;0x04 이면 가산 안함(정위치), 아니면 화물유무에 따라 Up 또는 Dn
+        4) 최종 안전 검사: Trav/LiftDrive.ManualDrive.StartPos ~ EndPos 밖이면 에러 반환!</div>
+
+<h2>경로 ③ 포크 진출 가능 인터록 (Check_Fork_Out_Enable_State / _1 / _2)</h2>
+<p>주행·승강이 정위치가 아닌데 포크가 나가면 랙 기둥이나 화물을 정면 추돌합니다. 매 주기 실행되는 이 함수가 <code>m_St.Inv_St[INV_FORK_1].Status1.ForkOut_Left_OK / ForkOut_Right_OK</code>를 결정하며, 이 비트가 <code>0</code>이면 수동/자동 포크 진출이 차단됩니다 (단, <b>Setup 또는 Force 모드에서는 무조건 1로 강제 개방</b> — 11799행!).</p>
+<ul>
+<li><b>스테이션 위(<code>St_No &gt; 0</code>)</b>: 모든 <code>StationSet[0..TotalUseCnt-1]</code>을 순회하며 현재 <code>Current_Pos</code>가 <code>TravPos ± (Tol+Hys)</code> 그리고 <code>LiftPos + LevelUp(또는 Dn) ± (Tol+Hys)</code> 안에 실제로 들어와 있는지 직접 재확인하고, 이중입고 센서(<code>DSTL/DSTR</code>) 이상이 없을 때만 해당 방향(<code>ForkDepth</code> 부호)의 <code>ForkOut_*_OK = 1</code>을 줍니다.</li>
+<li><b>랙 위(<code>St_No == 0</code>)</b>: 현재 <code>PosFork1.Bay_No, Level_No</code>가 금지랙이 아닌지(<code>Check_Prohibit_Rack</code>) 확인하고, 주행 정위치 비트(<code>Trav_Left/Right</code>) + 승강 상/하위치 비트(<code>LiftUp/Down_*</code>) + 화물유무 조건(화물 들고 있을 땐 상위치에서만 진출 가능, 빈 포크일 땐 하위치에서도 가능 등) + 이중입고 센서를 모두 만족해야 <code>ForkOut_*_OK = 1</code>이 됩니다.</li>
+</ul>
+
+<h2>경로 ④ 수동 위치이동 (한 베이씩 / 한 단씩 스텝 이동)</h2>
+<p>HMI나 Vexi에서 "다음 베이 / 이전 베이 / 다음 레벨 / 이전 레벨 / 상위치 / 하위치" 수동 스텝 버튼을 누르면 <code>Ctr_Trav_Manual_Pos_Site_*</code>(22218~24770행)와 <code>Ctr_Lift_Manual_Pos_Site_*</code>(24786~29650행)가 실행됩니다.</p>
+<ul>
+<li>이 함수들은 <code>m_pgmEnv.PosSeq_X/Y_*</code> 배열과 현재 <code>m_St.PosFork1.Bay_No / Level_No / St_No</code>, 그리고 <code>Read_CellOffset_Bay_Lv()</code>를 조합해 바로 옆 베이/단의 목표 절대좌표(mm)를 계산합니다.</li>
+<li>따라서 향후 위치 판정 모듈을 새로 만들더라도 <b><code>m_pgmEnv.PosSeq_*</code>와 <code>m_St.PosFork1</code> 값을 기존 규약대로 계속 채워주면 이 수천 줄짜리 수동 스텝 함수들을 건드리지 않고 그대로 호환</b>시킬 수 있습니다!</li>
+</ul>
+
+<h2>경로 ⑤ 소프트리밋(Software Limit)과 오토티칭 한계</h2>
+<ul>
+<li>수동/자동 승강 구동 중 가변 소프트리밋 구간(24835, 25417, 26058행 등)은<br>
+<code>하한 = PosSeq_Y[첫 레벨] + LiftDrive.LevelDnOffset</code>, <code>상한 = PosSeq_Y[마지막 레벨] + LiftDrive.LevelUpOffset</code> (+ 최상/최하층 <code>CellOffset</code>)으로 계산됩니다. 즉 <b>1단 LvPos와 최상단 LvPos 설정값이 곧 승강 운전 허용 창(Window)</b>이 됩니다.</li>
+<li>오토티칭 모드에서는 별도의 <code>Auto_Teaching_Check_Lift_Software_Limit()</code>(48874행)가 <code>LiftDrive.SoftLimitErr.HomePos - AUTO_TEACH_LIFT_SOFT_MARGIN_LOW_MM</code> ~ <code>EndPos + HIGH_MM</code> 범위로 감시합니다.</li>
+</ul>
+
+<div class="nav">
+  <a href="06_실시간위치판정과_정위치비트.html">← 06. 실시간 위치판정</a>
+  <span>07 / 10장</span>
+  <a href="08_현행방식_문제진단_왜_스테이션을_하드코딩했나.html">08. 현행 방식 문제 진단 →</a>
+</div>
+</body></html>

@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>MX SRM — 랙(Rack)·셀·스테이션 설정 완전 해설 및 신규 모듈 설계서 (전 10장)</title>
+<link rel="stylesheet" href="style.css"></head><body>
+
+<h1>MX SRM — 랙(Rack)·셀·스테이션 설정 완전 해설서 (전 10장)</h1>
+<p class="meta">대상: <code>MX_SRM_App_Ver_4.4_260507</code> · 작성일: 2026-12-02 · 원본 소스(<code>Core/**</code>) 읽기 전용 분석 · 브라우저 인쇄로 PDF 변환 가능</p>
+
+<div class="note"><b>문서 구성 안내</b><br>
+<b>Part 1 (01~07장)</b>: Vexi에서 랙 데이터를 어떻게 내려보내고, 외부 SPI Flash와 내부 RAM 배열(<code>PosSeq</code>)에 어떻게 들어가며, 실제 스태커 크레인 로직(위치판정·자동목표·포크인터록·수동운전·소프트리밋)을 어떻게 움직이는지 바이트·수식·줄번호 단위로 해부합니다.<br>
+<b>Part 2 (08~10장)</b>: 현행 현장별 하드코딩(<code>_Site_N</code>) 방식이 왜 기형적으로 꼬였는지 코드 증거로 진단하고, 제안하신 <b>"절대위치 기반 오름차순 정렬 판정 모듈(<code>SRM_RackPos.c</code>)"</b> 아이디어를 크로스체크한 뒤 상세 구현 플랜을 제시합니다.</div>
+
+<h2>전체 목차 (10장)</h2>
+<table class="toc">
+<tr><th style="width:6%">장</th><th style="width:38%">문서 제목</th><th>핵심 내용 요약</th></tr>
+<tr><td><b>01</b></td><td><a href="01_전체흐름_아키텍처지도.html">랙 설정 전체 흐름 · 아키텍처 지도</a></td><td>Vexi → TML → SPI Flash → PosSeq → 크레인 5대 제어 소비처까지 5단계 파이프라인, 랙 데이터 6종 요약, 관여 파일/함수 전수 지도</td></tr>
+<tr><td><b>02</b></td><td><a href="02_Vexi_TML프로토콜_패킷해부.html">Vexi ↔ MCU TML 프로토콜 패킷 해부</a></td><td>폐기된 0x92/0x93과 0x95 통합 구조, 셀(0x94/95)·오프셋(0x96/97)·스테이션(0x98/99)·금지(0x9D)·특수(0x9F)·초기화(0xA0) 바이트 레이아웃과 에러코드(1~10), 세팅 순서 함정</td></tr>
+<tr><td><b>03</b></td><td><a href="03_외부Flash_메모리맵과_구조체.html">외부 SPI Flash 메모리맵과 구조체</a></td><td>SST26 2MB 파티션 주소맵, <code>ExtFlashSEnv0/1</code> 바이트 오프셋, <code>StationSet_t</code> 20바이트 해부, 부팅 초기화 순서, 숨은 버그(<code>Goods_Type==0</code> 증발 등)</td></tr>
+<tr><td><b>04</b></td><td><a href="04_CellOffset_256KB_비트맵과_보정원리.html">CellOffset 256KB 비트맵과 2차원 보정 원리</a></td><td>1D 기준좌표 + 2D 셀 보정 구조, 직접 주소 공식(<code>0x5000 + 1024*(Bay-1) + 8*(Lv-1)</code>), Active-Low 비트맵, 미호출 단건 함수 <code>Write_CellOffset</code>의 치명적 버그 경고</td></tr>
+<tr><td><b>05</b></td><td><a href="05_PosSeq_배열생성과_이진탐색.html">PosSeq 눈금 배열 생성과 이진탐색 원리</a></td><td><code>Create_Reference_Position()</code> 한 줄씩 해부, 버블정렬+중복제거 수치 예시, 구형 vs 신형(<code>_1</code>) 이진탐색 8종의 Voronoi 반거리 경계 수식과 배열 경계 잠재 결함</td></tr>
+<tr><td><b>06</b></td><td><a href="06_실시간위치판정과_정위치비트.html">실시간 위치 판정(PosFork1)과 정위치 비트</a></td><td>1단계 번호 산출(<code>Move_PosFlag</code> 좌/우 선택, <code>Bay/Lv/St_No</code>)과 2단계 절대위치 정위치 비트(<code>Check_Travel_Hoist_Position_State</code>) 히스테리시스 수식, 0x30 지상반 보고</td></tr>
+<tr><td><b>07</b></td><td><a href="07_크레인제어로직_영향도_자동_수동_안전.html">스태커 크레인 제어 로직 5대 영향도</a></td><td>① 지령 게이트(범위·금지랙·특수랙) ② 자동운전 목표 산출(GET=하위치, PUT=상위치) ③ 포크 진출 인터록 ④ 수동 스텝 운전 ⑤ 가변 소프트리밋 &amp; 오토티칭 리밋</td></tr>
+<tr><td><b>08</b></td><td><a href="08_현행방식_문제진단_왜_스테이션을_하드코딩했나.html">현행 방식 문제 진단 — 왜 하드코딩했나?</a></td><td>정체(Tag) 없이 합쳐 정렬한 원죄, <code>Site_13</code>의 <code>-1, -2</code> 수동 계단 보정 증거 코드, <code>Site_8</code> 복층 실패, <code>Site_5/10/17</code> 전용 vs 인랙 스테이션 충돌 완전 해부</td></tr>
+<tr><td><b>09</b></td><td><a href="09_신규아이디어_크로스체크_절대위치정렬방식.html">신규 아이디어 크로스체크 (논리 검증)</a></td><td>절대위치 오름차순 정렬 아이디어 타당성 검증 + 반드시 막아야 할 7가지 엣지케이스(분리정렬+ID보존, 전용/인랙 기하학 자동분류, 2D 오프셋, 비대칭 레벨경계, 좌우독립, 히스테리시스, SPI 캐시)</td></tr>
+<tr><td><b>10</b></td><td><a href="10_신규모듈_설계및구현계획_SRM_RackPos.html">신규 모듈(<code>SRM_RackPos.c</code>) 설계 및 구현 계획</a></td><td>데이터 구조체 정의, <code>RackPos_RebuildTable / RackPos_Update</code> 2-Stage 알고리즘 의사코드, 기존 <code>PosFork1/PosSeq</code> 무수정 호환, PC 시뮬레이션 → Shadow → 실기 적용 4단계 로드맵</td></tr>
+</table>
+
+<h2>빠른 참조 — 기존 문서와의 연결</h2>
+<ul>
+<li>함수별/통신/머신런 해설서: <a href="../function_analysis/index.html"><code>docs/manual/function_analysis/index.html</code></a> (01~08번 문서)</li>
+<li>상/하위치 위치제어 모드 개발 예제: <a href="../function_analysis/07_예제_상위치하위치_위치제어모드.html"><code>07_예제_상위치하위치_위치제어모드.html</code></a></li>
+</ul>
+
+</body></html>

@@ -93,6 +93,7 @@ struct __attribute__((__packed__)) tagModbusFC23Resp
 typedef struct tagModbusFC23Resp  ModbusTcpFC23RespSTR;
 
 
+//Modbus TCP 국제표준규격을 따름
 struct __attribute__((__packed__)) tagModbusTcp
 	//struct __attribute__((packed, aligned(__alignof__(unsigned int)))) tagModbusTcp
 {
@@ -146,6 +147,10 @@ INT32S swap_32S(INT32S val)
 	return (val << 16) | ((val >> 16) & 0xFFFF);
 }
 
+//261126 Effidrive 로직 추가 PCE
+extern INT08U Efficient_Drive_Function(INT08U Effi_Drive_Flag, INT32S Travel_Target_In, INT32S Lift_Target_In, INT08U Travel_VelType_In, INT08U Lift_VelType_In);
+// 반환 0= IDLE, 1=BUSY, 2=DONE 3=ERROR
+
 static INT08U m_ModbusResponse[2] = { 0, };
 
 // addr 4부터 10*1=10개 Read
@@ -164,7 +169,14 @@ static INT08U m_ModbusResponse[2] = { 0, };
 //       00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 
 //       00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 
 //       00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 
-//       00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 
+//       00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+
+/*
+ * nSocekt: 통신에 사용할 TCP 소켓    (소켓번호)
+ * nUnitID: Modbus 장치 식별번호     (장치 ID)
+ * ref: 읽기를 시작할 레지스터 주소      (시작주소)
+ * cnt: 읽어올 레지스터 word 개수      (읽을 개수)
+ * */
 void ModbusTcpRead(INT08U nSocket, INT16U nUnitID, INT16U ref, INT16U cnt)
 {
 	INT16U len;
@@ -174,7 +186,7 @@ void ModbusTcpRead(INT08U nSocket, INT16U nUnitID, INT16U ref, INT16U cnt)
 		nSocket, nUnitID, ref, cnt);
 #endif
 
-	len = 6;   // 1(UnitID) + sizeof(ModbusTcpFC03SendSTR);  
+	len = 6;   // // UnitID(1) + FunctionCode(1) + sizeof(FC03Send)(4)
 
 	//ModbusTxPkt.TransactionID = nTransactionID;
 	ModbusTxPkt.TransactionID = 0x000;
@@ -195,6 +207,7 @@ void ModbusTcpRead(INT08U nSocket, INT16U nUnitID, INT16U ref, INT16U cnt)
 	if (m_pgmEnv.HMI_Com_Port == HMI_COM_UPLINK)
 	{
 		tcp_client_SendBuf((INT08U*)&ModbusTxPkt.TransactionID, len + 6);
+		//MBAP Header Transaction ID 2 + Protocol ID 2 + Length 2
 	}
 	else
 	{
@@ -214,6 +227,9 @@ void ModbusTcpWrite(INT08U nSocket, INT08U nUnitID, INT16U ref, INT16U cnt, INT1
 #endif
 
 	len = (cnt * 2) + 7;
+
+	//MBAP Header Transaction ID(2) + Protocol ID(2) + Length(2)
+	//FC16 요청 데이터 Unit ID(1) + Function Code(1) + Reference Number(2) + Word Count(2) + Byte Count(1) + cnt * 2 //레지스터 1개당 2바이트
 
 	//ModbusTxPkt.TransactionID = nTransactionID;
 	ModbusTxPkt.TransactionID = 0x0000;
@@ -22050,7 +22066,8 @@ void Check_Trav_Lift_Postion_State_Proc(void)
 		// 프로젝트 번호로 현장 사양을 적용
 		// Data : 2025.12.24
 		// 프로그램 사이즈 문제로 동원시스템즈, KCTC, 환인제약, 대웅제약 나보타 현장 코드 삭제
-		if (checkFusingString((INT08U*)m_ExtSEnv.mDevice.ProjectID.ProjectNo, (INT08U*)MOVEX_RND, 6) == 0)
+		if (checkFusingString((INT08U*)m_ExtSEnv.mDevice.ProjectID.ProjectNo, (INT08U*)MOVEX_RND, 6) == 0 \
+				|| checkFusingString((INT08U*)m_ExtSEnv.mDevice.ProjectID.ProjectNo, (INT08U*)TEST_PCE, 6)==0)
 		{
 			// 
 			s_fpPosition = Check_Trav_Lift_Position_No_Site_5;
@@ -37727,7 +37744,7 @@ void Set_All_Profile_Scurve(INT08U nInv, INT32S position, INT08U vel_type)
 	double acc = 0, dec = 0;
 	double ajt = 0, djt = 0;  // jerk time
 	double sajt = 0, sdjt = 0;  // jerk time
-	double alt = 0, dlt = 0;  // lenear time
+	double alt = 0, dlt = 0;  // lenear time 등속구간
 	double ct = 0;  // constant time
 	double ajv = 0, djv = 0;    // jerk 적용후 속도
 	double ajerk = 0, djerk = 0;
@@ -37795,8 +37812,11 @@ void Set_All_Profile_Scurve(INT08U nInv, INT32S position, INT08U vel_type)
 	sajt = ajt;
 	sdjt = djt;
 
-	ajv = acc * ajt / 2;    // jerk*pow(jt,2)/2; 
-	if (velocity < (2 * ajv))
+
+    //선형구간이 존재하지 않는 속도 프로파일 곡선
+
+	ajv = acc * ajt / 2;    // jerk*pow(jt,2)/2;, ajv는 저크 구간 속도 변화량을 뜻한다.
+	if (velocity < (2 * ajv)) //Veolocity(목표속도) - 2 * ajv (가속구간의 저크타임 가속을 올릴때 + 가속을 내릴때) -> 증가시켜야 될 속도가 -값일때는 alt 등속구간 = 0
 	{
 		alt = 0;
 		ajt = velocity / acc;
@@ -37820,6 +37840,8 @@ void Set_All_Profile_Scurve(INT08U nInv, INT32S position, INT08U vel_type)
 		dlt = (velocity - (2 * djv)) / dec;
 	}
 	move_dec = (djv * dlt) + (dec * dlt * dlt / 2) + ((velocity - djv) * djt) + (dec * djt * djt / 2);
+
+	// 선형구간이 존재하는 속도 프로파일 곡선
 
 	move_acc_dec = move_acc + move_dec;
 	if (position >= move_acc_dec)
@@ -58493,6 +58515,10 @@ void SRM_SetupMode_Position_Ctr_Proc(void)
  * */
 void SRM_Machine_Run_Process()
 {
+	//261126 박천의 Effi Drive 로직 추가
+	static INT08U s_Effi_Flag = 0; //플래그비트
+	static INT08U s_Effi_Ret = 0; //세부 에러코드
+
 	// 홈복귀, 보수위치 이동 속도
 	INT08U nDef_TravMove_Speed[7] = { TRAV_VEL_AUTO_H, TRAV_VEL_AUTO_M, TRAV_VEL_AUTO_L,
 									TRAV_VEL_MAN_M, TRAV_VEL_MAN_L, TRAV_VEL_CREEP,
@@ -59282,27 +59308,28 @@ void SRM_Machine_Run_Process()
 				m_WorkData[s_WorkInx].DrvData[INV_HOIST].Move_Spd = LIFT_VEL_AUTO_H;
 			}
 
-			if (m_WorkData[s_WorkInx].DrvData[INV_TRAVEL].Move_Dir != TRAV_NO_MOVEMNT)
+			//261126 EffiDrive Logic PCE 수정
+			if(m_ExtSEnv2.CtrParam.TravLift_OperTime_SyncFlag!= 2)
 			{
-				Set_All_Profile_Scurve(INV_TRAVEL, m_WorkData[s_WorkInx].DrvData[INV_TRAVEL].TargetPos, \
-					m_WorkData[s_WorkInx].DrvData[INV_TRAVEL].Move_Spd);
-
-				m_WorkData[s_WorkInx].DrvData[INV_TRAVEL].MoveTime_Profile = m_pgmEnv.Profile[INV_TRAVEL].OperateTime;
-
-				nTrav_Control_Error = Auto_Ctr_Travel(m_WorkData[s_WorkInx].DrvData[INV_TRAVEL].TargetPos, \
-					m_WorkData[s_WorkInx].DrvData[INV_TRAVEL].Move_Spd);
-
-				if (nTrav_Control_Error)
+				if (m_WorkData[s_WorkInx].DrvData[INV_TRAVEL].Move_Dir != TRAV_NO_MOVEMNT)
 				{
-					save_error_code(ERROR1_INVERTER_TRAVEL, 4, nTrav_Control_Error);
+					Set_All_Profile_Scurve(INV_TRAVEL, m_WorkData[s_WorkInx].DrvData[INV_TRAVEL].TargetPos, \
+					m_WorkData[s_WorkInx].DrvData[INV_TRAVEL].Move_Spd);
+					m_WorkData[s_WorkInx].DrvData[INV_TRAVEL].MoveTime_Profile = m_pgmEnv.Profile[INV_TRAVEL].OperateTime;
+					nTrav_Control_Error = Auto_Ctr_Travel(m_WorkData[s_WorkInx].DrvData[INV_TRAVEL].TargetPos, \
+					m_WorkData[s_WorkInx].DrvData[INV_TRAVEL].Move_Spd);
 
-					m_pgmEnv.SRM_RunMode = RUN_SEQ_ERROR_TRAV_LIFF_STOP;
-					break;
+					if (nTrav_Control_Error)
+					{
+						save_error_code(ERROR1_INVERTER_TRAVEL, 4, nTrav_Control_Error);
+						m_pgmEnv.SRM_RunMode = RUN_SEQ_ERROR_TRAV_LIFF_STOP;
+						break;
+					}
 				}
-			}
-			else
-			{
+				else
+				{
 				Motor_Application_Stop(INV_TRAVEL, m_WorkData[s_WorkInx].DrvData[INV_TRAVEL].Move_Spd);
+				}
 			}
 
 			if (m_ExtSEnv2.CtrParam.TravLift_OperTime_SyncFlag == 0)//외부 플래쉬 매모리에 저장된, 주행 승강 플래 0이면 동시출발
@@ -59325,6 +59352,37 @@ void SRM_Machine_Run_Process()
 					}
 				}
 			}
+			// 261126 VEXI 동시 출발 + 동시 도착 로직구현중 PCE
+			else if(m_ExtSEnv2.CtrParam.TravLift_OperTime_SyncFlag == 2)
+			{
+				/* [NEW] VEXI: 동시 출발 + 동시 도착
+				 *  - Start 스케줄만 Efficient
+				 *  - Sync_TravLift_Flag 는 세우지 않음 (기존 1번 지연 Start 와 이중 기동 방지)
+				 *  - 감속/Dog/InPos/Timeout 은 이후 TRAV_LIFT_MOVING 의 Trav/Lift_Move_Process 그대로
+				 */
+				m_WorkData[s_WorkInx].Sync_TravLift_Flag = 0;
+				m_WorkData[s_WorkInx].Sync_TravLift_DiffTime = 0;
+				s_Effi_Flag = 1;
+				s_Effi_Ret = Efficient_Drive_Function(
+					s_Effi_Flag,
+					m_WorkData[s_WorkInx].DrvData[INV_TRAVEL].TargetPos,
+					m_WorkData[s_WorkInx].DrvData[INV_HOIST].TargetPos,
+					m_WorkData[s_WorkInx].DrvData[INV_TRAVEL].Move_Spd,
+					m_WorkData[s_WorkInx].DrvData[INV_HOIST].Move_Spd);
+				if (s_Effi_Ret == 3) /* EFFI_RET_ERROR */
+				{
+					save_error_code(ERROR1_INVERTER_TRAVEL, 4, s_Effi_Ret);
+					s_Effi_Flag = 0;
+					(void)Efficient_Drive_Function(0, 0, 0, 0, 0);
+					m_pgmEnv.SRM_RunMode = RUN_SEQ_ERROR_TRAV_LIFF_STOP;
+					break;
+				}
+				/* BUSY(1)/DONE(2) 모두 START_MOVE_1 → TRAV_LIFT_MOVING 으로 진행
+				 * LEAD 시 Slave 는 MOVING 중 Efficient 가 이어서 Start
+				 */
+
+			}
+			//로직 구현 종료
 			else
 			{
 				if (m_WorkData[s_WorkInx].DrvData[INV_HOIST].Move_Dir == LIFT_MOVE_UP)
@@ -59423,6 +59481,13 @@ void SRM_Machine_Run_Process()
 	case RUN_SEQ_TRAV_LIFT_MOVING:
 		if (Check_SRM_Error_State())
 		{
+			//261126 Effidrive 로직 추가 PCE
+			if (s_Effi_Flag != 0)
+			{
+				s_Effi_Flag = 0;
+				(void)Efficient_Drive_Function(0, 0, 0, 0, 0);
+			}
+			//
 			m_pgmEnv.SRM_RunMode = RUN_SEQ_ERROR_TRAV_LIFF_STOP;
 			break;
 		}
@@ -59439,7 +59504,33 @@ void SRM_Machine_Run_Process()
 				m_pgmEnv.SRM_RunMode = RUN_SEQ_ERROR_TRAV_LIFF_STOP;
 				break;
 			}
-
+			//261126 Effi Drive PCE 수정
+			if (m_ExtSEnv2.CtrParam.TravLift_OperTime_SyncFlag == 2)
+			{
+				if (s_Effi_Flag != 0)
+				{
+					s_Effi_Ret = Efficient_Drive_Function(
+						s_Effi_Flag,
+						m_WorkData[s_WorkInx].DrvData[INV_TRAVEL].TargetPos,
+						m_WorkData[s_WorkInx].DrvData[INV_HOIST].TargetPos,
+						m_WorkData[s_WorkInx].DrvData[INV_TRAVEL].Move_Spd,
+						m_WorkData[s_WorkInx].DrvData[INV_HOIST].Move_Spd);
+					if (s_Effi_Ret == 3)
+					{
+						save_error_code(ERROR1_INVERTER_TRAVEL, 4, s_Effi_Ret);
+						s_Effi_Flag = 0;
+						(void)Efficient_Drive_Function(0, 0, 0, 0, 0);
+						m_pgmEnv.SRM_RunMode = RUN_SEQ_ERROR_TRAV_LIFF_STOP;
+						break;
+					}
+					if (s_Effi_Ret == 2)
+					{
+						s_Effi_Flag = 0;
+						(void)Efficient_Drive_Function(0, 0, 0, 0, 0);
+					}
+				}
+			}
+			//
 			Travel_Move_Process(s_WorkInx);
 			Lift_Move_Process(s_WorkInx);
 
@@ -62802,6 +62893,12 @@ void SRM_Machine_Run_Process()
 		if (m_pgmEnv.EmergencyStopFlag)
 		{
 			save_error_code(ERROR1_EMBERGENCY_STOP, 2, 1);
+		}
+		//261126 Effidrive Logic 추가 PCE
+		if (s_Effi_Flag != 0)
+		{
+			s_Effi_Flag = 0;
+			(void)Efficient_Drive_Function(0, 0, 0, 0, 0);
 		}
 		m_SRM_Sub_RunStep_0 = 0;
 
@@ -67658,6 +67755,186 @@ void SRM_Demo_Mode_2()
 #endif
 }
 
+
+void SRM_PCE_Demo_Mode_1()
+{
+	//상위치 이동모드
+	//정위치 이동모드
+	//하위치 이동모드
+
+
+	/*
+	 * 작업 순서
+	 * 1. 지상반 0x41 패킷
+	 * 2. com_tml.c 사전검사
+	 * 3. SRM_Fork_Work_Cmd()
+	 * 4. m_WorkData[] 큐에 스텝 적재 + m_St.ForkWork 상태기록
+	 * 5. SRM_RunMode = RUN_SEQ_START
+	 * 6. RUN 시퀀스가 큐를 하나씩 꺼내 Auto_Ctr_Travel / Lift / Fork -> 인버터 PDO 순서대로 나감
+	 *
+	 * */
+
+
+	INT32U nDef_Delay_Time = 3000;
+
+	static INT08U s_RunStep;
+	static INT32U s_RunTimer;
+    INT08U UpDownFlag;
+
+	static INT32U s_WorkNum = 1000;
+
+	WorkCmdSTR nDemoCmd; //작업 명령 구조체
+
+	// {St, Row, Bay, Lv} , 시퀀스 번호, 위치 번호
+	CellPosSTR nDef_Move_Pos[4] = { { 1, 0, 0, 0 },	// 0, (No.1)
+									{ 0, 1, 8, 3 },	// 1, (No.2)
+									{ 0, 1, 4, 1 },	// 2, (No.3)
+									{ 1, 0, 0, 0 },	// 3, (No.4)
+
+	};
+
+	static INT08U s_Move_Index = 0;
+
+	if (m_St.SRM_Status1.Bit.Fault)
+	{
+		s_RunStep = 100;
+	}
+
+	switch (s_RunStep)
+	{
+	case 0:
+		if (m_pgmEnv.Demo_Control == 1)
+		{
+			// Rack to Rack Test
+			s_WorkNum = 1000;
+			s_RunTimer = m_pgmEnv.timer1ms;
+			s_RunStep = 10;
+		}
+		break;
+
+	case 10:
+		if (getCalcTimer1ms(s_RunTimer) > 100)
+		{
+			memset((INT08U*)&nDemoCmd, 0, sizeof(WorkCmdSTR));
+
+			nDemoCmd.OrderCode = ORDER_CODE_MOVE;
+			nDemoCmd.Fork[0].WorkNum = s_WorkNum;		++s_WorkNum;
+			nDemoCmd.Fork[0].Good_Type = 1;
+
+			memcpy((INT08U*)&nDemoCmd.Fork[0].ToCell, (INT08U*)&nDef_Move_Pos[s_Move_Index], sizeof(CellPosSTR));
+
+			if(CheckCmdCellPosition(nDemoCmd.OrderCode, (ForkWorkCmdSTR*)&nDemoCmd.Fork[0]))
+			{
+				s_RunStep = 100;
+				break;
+			}
+			if(Check_Order_Prohibit_Rack(nDemoCmd.OrderCode, (ForkWorkCmdSTR*)&nDemoCmd.Fork[0]))
+			{
+				s_RunStep = 100;
+				break;
+			}
+			if(Check_Order_Special_Rack(nDemoCmd.OrderCode, (ForkWorkCmdSTR*)&nDemoCmd.Fork[0]))
+			{
+				s_RunStep = 100;
+				break;
+			}
+			/////////////////////////////////////////////////////
+			//이동명령에 ORDER_CODE_MOVE(0X41)에 이미 화물상태에 따라 상위치/하위치로 자동선택되어 사전 분기가 필요함
+			//UpDownFlag =
+
+			switch(UpDownFlag)
+			{
+			case 0:
+			{
+				m_ExtSEnv2.LiftDrive.LevelDnOffset;
+
+				break;
+			}
+			case 1:
+			{
+
+			}
+			case 2:
+			{
+
+			}
+			default :
+			{
+				break;
+			}
+			/////////////////////////////////////////////////////
+
+			}
+
+			SRM_Fork_Work_Cmd(&nDemoCmd);
+
+			s_RunTimer = m_pgmEnv.timer1ms;
+			s_RunStep = 11;
+		}
+		break;
+
+	case 11:
+		if (getCalcTimer1ms(s_RunTimer) > 100)
+		{
+			if (m_St.ForkWork[0].OrderStatus_Move == WORK_STATUS_COMPLETE)
+			{
+				s_RunTimer = m_pgmEnv.timer1ms;
+				s_RunStep = 12;
+			}
+
+		}
+		break;
+
+	case 12:
+		if (getCalcTimer1ms(s_RunTimer) > nDef_Delay_Time)
+		{
+			if (m_pgmEnv.Demo_Control == 0)
+			{
+				s_RunStep = 100;
+			}
+			else
+			{
+				++s_Move_Index;
+				if (s_Move_Index >= 4)
+				{
+					s_Move_Index = 0;
+				}
+
+				s_RunStep = 10;
+			}
+		}
+		break;
+
+	case 100:
+		m_pgmEnv.Demo_Control = 0;
+		s_RunStep = 0;
+		break;
+	}
+
+	// 	Set_TestStatus(DEBUG_STR_41, m_pgmEnv.Demo_Control);
+	// 	Set_TestStatus(DEBUG_STR_42, m_pgmEnv.Demo_Option);
+	// 	Set_TestStatus(DEBUG_STR_43, s_RunStep);
+
+		/*
+		m_TestStatus.Ctrl[DEBUG_CTR_1] = m_pgmEnv.Demo_Control;
+		m_TestStatus.Ctrl[DEBUG_CTR_2] = m_pgmEnv.Demo_Option;
+		m_TestStatus.Ctrl[DEBUG_CTR_3] = s_RunStep;
+		m_TestStatus.Ctrl[DEBUG_CTR_4] = m_St.ForkWork[0].OrderStatus_Fork;
+		m_TestStatus.Ctrl[DEBUG_CTR_5] = m_St.ForkWork[0].OrderProcess_Fork;
+		m_TestStatus.Ctrl[DEBUG_CTR_6] = m_St.ForkWork[0].OrderStatus_Move;
+		m_TestStatus.Ctrl[DEBUG_CTR_7] = m_St.ForkWork[0].OrderProcess_Move;
+		*/
+
+
+		/*
+		m_TestStatus.St[DEBUG_STR_1] = m_pgmEnv.Demo_Control;
+		m_TestStatus.St[DEBUG_STR_2] = m_pgmEnv.Demo_Option;
+		m_TestStatus.St[DEBUG_STR_3] = s_RunStep;
+		m_TestStatus.St[DEBUG_STR_3] = m_St.ForkWork[0].OrderStatus_Fork;
+		*/
+}
+
+
 /**
   * @brief
   * @param None
@@ -67668,6 +67945,10 @@ void SRM_Demo_Run_Process()
 	if (checkFusingString((INT08U*)m_ExtSEnv.mDevice.ProjectID.ProjectNo, (INT08U*)MOVEX_RND, 6) == 0)
 	{
 		SRM_Demo_Mode_1();
+	}
+	else if (checkFusingString((INT08U*)m_ExtSEnv.mDevice.ProjectID.ProjectNo, (INT08U*)TEST_PCE, 6) == 0)
+	{
+       SRM_PCE_Demo_Mode_1();
 	}
 	else if (checkFusingString((INT08U*)m_ExtSEnv.mDevice.ProjectID.ProjectNo, (INT08U*)HANKOOK_TIRE_TP2, 6) == 0)
 	{

@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>현장별 하드코딩 설계 검토</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+<div class="nav"><a href="index.html">← 목차</a> · <a href="03_Check_Trav_Lift_Position_No_Site_17.html">← Site_17 분석</a></div>
+<h1>왜 매번 하드코딩하는가, 그리고 이 방향이 맞는가</h1>
+<p class="meta">대상: <code>Check_Trav_Lift_Position_No_Site_*</code> 계열 · 분석일 2026-12-01 · 원본 코드 수정 없음 · <b>코드로 확인된 사실</b>과 <b>추정</b>을 구분해 표기</p>
+
+<div class="note"><b>결론 먼저</b><br>
+① 하드코딩 자체가 나쁜 것은 아닙니다. <b>"현장 차이(데이터)"와 "공통 로직"이 한 함수 안에 섞인 채 10벌 복붙되는 것</b>이 문제입니다.<br>
+② 출하된 현장 동작을 보존해야 하므로 단기에는 <b>"현장 격리"가 합리적 선택</b>이었을 가능성이 높지만, <b>장기적으로 가장 적절한 방향은 아닙니다.</b><br>
+③ 가장 적절한 방향은 <b>"로직 1개 + 현장별 const 설정 테이블 + 초기화 검증"</b>이며, 이미 이 코드베이스 안에 그 절반(파라미터 자동 구성)이 Site 8·9·10·11·12·15·16 에 존재합니다. Site 17 은 그 흐름에서 벗어난 예외입니다.</div>
+
+<h2>1. 코드로 확인된 사실</h2>
+<table>
+<tr><th>#</th><th>사실</th><th>근거</th></tr>
+<tr><td>1</td><td>현장 분기는 <code>ProjectNo</code> + <code>Group_ID</code> 로 부팅 시 1회 결정되고 <b>함수 포인터</b>로 실행됨</td><td><code>Check_Trav_Lift_Postion_State_Proc</code> (dev_SRM.c 22052~)</td></tr>
+<tr><td>2</td><td>현장 함수는 10벌(5, 8, 9, 10, 11, 12, 13, 15, 16, 17) · 각 3.4~6.8 KB · <b>합계 약 41 KB</b></td><td><code>arm-none-eabi-nm -S</code> (현재 Debug ELF)</td></tr>
+<tr><td>3</td><td>스테이션 인덱스표를 <b>완전 하드코딩</b>한 곳: <b>Site 5, 13, 17</b></td><td>15682, 19671, 21508행</td></tr>
+<tr><td>4</td><td>스테이션 X 인덱스를 <b>파라미터(<code>StationSet[i].InPosition.TravPos</code>)에서 자동 계산</b>하는 곳: <b>Site 8, 9, 10, 11, 12, 15, 16</b></td><td>16831, 17382, 17999, 18645, 19326, 20464, 21169행 부근</td></tr>
+<tr><td>5</td><td>스테이션 파라미터(<code>StationSet_t</code>)는 <b>점 좌표 하나</b>(<code>InPosition.TravPos/LiftPos</code>)와 <code>ForkDepth</code>, 오프셋 등만 가짐 — <b>"승강 범위(시작~끝)"</b> 필드 없음. <code>Reserved[2]</code> 만 남음</td><td>User_Define.h 1355~1369</td></tr>
+<tr><td>6</td><td>Site 17 표는 승강 범위가 <code>2~3</code> 인 항목이 있음 (<code>{10, 2, 3, 6}</code>) · Site 5 는 끝값 <code>255</code>(=위쪽 전부)</td><td>21508, 15682행</td></tr>
+<tr><td>7</td><td>"프로그램 사이즈 문제로 일부 현장 코드를 삭제"한 이력이 코드에 남아 있음</td><td>22066~22067행 주석 (2025.12.24)</td></tr>
+<tr><td>8</td><td>Site 8 은 주석으로 "수동 시작위치와 Bay1 위치가 다를 수 있음. PosSeq 에서 Bay1 확인 필요"를 남김 → 인덱스 불일치 문제를 이미 인지</td><td>16836~16837행</td></tr>
+<tr><td>9</td><td>펌웨어 전체 text+data ≈ 709,627 byte / 앱 FLASH 960 KB (≈ 72%)</td><td><code>arm-none-eabi-size</code>, <code>STM32F767ZGTX_FLASH.ld</code></td></tr>
+</table>
+
+<h2>2. 하드코딩하는 이유 (추정 포함)</h2>
+<table>
+<tr><th>이유</th><th>설명</th><th>확신도</th></tr>
+<tr><td><b>회귀 위험 격리</b></td><td>이미 납품·가동 중인 다른 현장에 영향을 주지 않으려고, 새 현장은 "가장 비슷한 함수를 복사해서 그 현장만 수정"하는 방식. 공통 함수를 고치면 모든 현장을 재검증해야 하지만, 복사본은 해당 현장만 검증하면 됨.</td><td>높음 (구조상 거의 확실)</td></tr>
+<tr><td><b>파라미터로 표현 불가한 정보</b></td><td>스테이션 파라미터에 "승강 범위"가 없어서, <code>{주행 인덱스, 승강 시작, 승강 끝, 번호}</code> 같은 정보는 코드 쪽에 둘 수밖에 없음. Site 17 의 <code>2~3</code> 범위가 그 예.</td><td>높음 (코드로 확인)</td></tr>
+<tr><td><b>구조체 변경 부담</b></td><td><code>packed</code> 파라미터 구조체는 지상반·HMI·Flash·BKSRAM 과 맞물려 있어 필드 추가는 레이아웃·버전·툴 전부에 영향. 반면 코드 안 테이블은 펌웨어만 바꾸면 됨.</td><td>중간 (일반적 사정, 이 프로젝트 문서로는 미확인)</td></tr>
+<tr><td><b>일정 압박</b></td><td>현장 시운전 일정 때문에 "동작하는 것을 빨리" 우선. 파라미터 자동 구성 방식(Site 8 계열)을 알고도 Site 17 에서 다시 하드코딩한 것은 이런 사정일 가능성.</td><td>낮음~중간 (정황)</td></tr>
+<tr><td><b>인덱스 방식 자체의 한계</b></td><td>"눈금 인덱스"는 눈금이 합쳐지거나 순서가 바뀌면 의미가 달라져서, 안전하게 자동화하려면 별도 검증이 필요 → 사람이 확인하고 박아 넣는 쪽을 택함.</td><td>중간</td></tr>
+</table>
+
+<h2>3. 이 방향이 가장 적절한가 — 평가</h2>
+<div class="good"><b>장점 (인정할 부분)</b>
+<ul>
+<li>현장별 영향 격리 → 한 현장 수정이 다른 현장을 깨지 않음</li>
+<li>현장 조건이 코드에 그대로 드러나 읽기 쉬움 (표 하나로 스테이션 구성 파악)</li>
+<li>런타임 파라미터 오입력 위험이 없음 (HMI 에서 잘못 입력해 오동작할 일이 줄어듦)</li>
+</ul></div>
+<div class="bad"><b>단점 (장기 비용)</b>
+<ul>
+<li><b>수정 전파 불가</b>: 같은 버그가 10벌에 퍼져 있음. 예) Site 17 의 <code>s_Init</code> 위치 문제는 Site 8 방식과 다르게 구현되어 있어, 한쪽을 고쳐도 다른 쪽은 그대로.</li>
+<li><b>코드 크기</b>: 틀이 같은 함수가 약 41 KB. 이미 한 번 "사이즈 문제로 현장 코드를 삭제"한 이력이 있음 → 현장이 늘수록 같은 문제가 반복됨.</li>
+<li><b>침묵 오동작</b>: 인덱스표는 파라미터 변경에 취약하고 <b>불일치를 검출하지 않음</b> (알람 없이 Bay/Station 이 틀어짐).</li>
+<li><b>검증 불가능에 가까움</b>: 570줄 함수 × 10벌을 현장마다 눈으로 비교해야 함. 어디가 현장 차이이고 어디가 복붙 잔재인지 구분이 안 됨(죽은 변수 다수).</li>
+<li><b>현장 증가 시 선형 증가</b>: 새 현장 = 새 570줄.</li>
+</ul></div>
+
+<h2>4. 선택지 비교</h2>
+<table>
+<tr><th>안</th><th>내용</th><th>장점</th><th>단점/위험</th><th>평가</th></tr>
+<tr><td><b>A. 현행 유지</b><br>(복사 + 하드코딩)</td><td>새 현장마다 함수 복사 후 표만 수정</td><td>작업 단순, 타 현장 영향 0</td><td>위 단점 전부 누적. 크기·버그 전파·검증 불가</td><td><span class="tag r">비권장(장기)</span></td></tr>
+<tr><td><b>B. 공통 엔진 + 현장별 const 설정</b></td><td>로직은 한 함수, 현장 차이는 <code>const SitePosCfg_t</code> 하나로 분리(스테이션표·Row 규칙·갱신주기·보정 옵션)</td><td>크기 급감, 버그 1곳 수정, 현장 차이가 표로 드러남. 파라미터 구조체 변경 불필요</td><td>리팩터링 중 동작 변화 위험 → 회귀 테스트 필요</td><td><span class="tag">권장</span></td></tr>
+<tr><td><b>C. 스테이션을 완전 파라미터 기반으로</b><br>(Site 8 방식 확대)</td><td><code>StationSet.InPosition.TravPos/LiftPos</code> 를 눈금 인덱스로 자동 변환. 승강 범위는 Level 눈금/오프셋 규칙으로 도출</td><td>HMI 파라미터만으로 현장 대응, 하드코딩 제거</td><td>승강 "범위"가 파라미터에 없으면 규칙을 정해야 함. 잘못된 파라미터 입력 시 오동작</td><td><span class="tag b">B 위에 점진 적용</span></td></tr>
+<tr><td><b>D. 인덱스 대신 mm 허용오차 직접 비교</b></td><td>스테이션/셀을 "인덱스"가 아니라 mm 좌표 ± 허용오차(<code>InPos_Tolerance</code>)로 매칭</td><td>눈금 병합·순서 의존 문제가 근본적으로 사라짐</td><td>기존 동작과 경계 거동이 달라질 수 있어 가장 검증 부담이 큼</td><td><span class="tag o">장기 과제</span></td></tr>
+</table>
+
+<h2>5. 권장 로드맵 (동작 보존이 최우선)</h2>
+<div class="flow">STEP 0  (코드 변경 없이)   현재 10벌의 차이를 표로 뽑기: 스테이션 구성 방식 / Row 규칙 / 갱신주기(10 vs 100ms) / 보정 옵션 / 죽은 코드
+STEP 1  (위험 낮음)       초기화 "자기검증" 추가: 표의 인덱스가 PosSeq 와 실제 StationSet 좌표에 일치하는지 확인 → 불일치면 알람 기록
+                          s_Init 완료 조건을 Site 8 방식(스테이션 0개여도 완료)으로 통일
+STEP 2  (회귀 테스트 준비) 호스트 PC 에서 이 함수를 컴파일해, (파라미터, 현재위치) 입력 → (St_No, Bay, Level, Row) 출력이
+                          기존 함수와 동일한지 비교하는 골든 테스트를 현장별로 작성 (현장 실제 파라미터 덤프 사용)
+STEP 3  (구조화)          공통 엔진 SitePos_Run(const SitePosCfg_t*) 도입, 현장 함수는 cfg 만 지정. 골든 테스트 통과 확인 후 한 현장씩 이전
+STEP 4  (점진)            표를 파라미터 자동 구성(Site 8 방식)으로 대체 가능한 현장부터 교체. 승강 범위 필요한 현장은 cfg 에 남김</div>
+
+<h3>설정 테이블 설계 스케치 (제안 예시 — 원본에 적용하지 않음)</h3>
+<pre>
+typedef struct {
+    INT08U x_idx;       <span class="cm">/* PosSeq_X 눈금 인덱스(또는 0=파라미터 자동) */</span>
+    INT08U y_from;      <span class="cm">/* PosSeq_Y 시작 인덱스 */</span>
+    INT08U y_to;        <span class="cm">/* PosSeq_Y 끝 인덱스 (255 = 끝까지) */</span>
+    INT08U station_no;
+} StationPoint_t;
+
+typedef struct {
+    INT08U          site_no;
+    INT08U          update_ms;           <span class="cm">/* 10 or 100 */</span>
+    INT08U          row_left;            <span class="cm">/* 1 */</span>
+    INT08U          row_right_single;    <span class="cm">/* 2 */</span>
+    INT08U          row_right_double;    <span class="cm">/* 4 */</span>
+    INT08U          keep_rack_at_station;<span class="cm">/* TBR_SIDEWALL = 1 */</span>
+    const StationPoint_t *st_left;  INT08U st_left_cnt;
+    const StationPoint_t *st_right; INT08U st_right_cnt;
+} SitePosCfg_t;
+
+static const StationPoint_t k_site17_right[] = { {1,2,2,1}, {3,2,2,2}, {5,2,2,3}, {7,2,2,4}, {10,2,3,6} };
+static const StationPoint_t k_site17_left[]  = { {10,2,3,5} };
+<span class="cm">/* const 이므로 FLASH 에 상주 → RAM 증가 없음, 현장 차이가 이 표 한 곳에 모임 */</span>
+</pre>
+
+<h2>6. 리스크와 주의</h2>
+<ul>
+<li>가동 중인 현장 펌웨어를 바꾸는 일이므로 <b>"동일 입력 → 동일 출력" 증명 없이는 이전하지 않는 것</b>이 원칙입니다.</li>
+<li>Site 별로 <b>갱신 주기가 다릅니다</b> (Site 8 은 10ms, Site 17 은 100ms 등). 통일하면 동작이 달라지므로 cfg 항목으로 남겨야 합니다.</li>
+<li>스테이션 위에서 Bay/Level/Row 를 지우는 규칙이 <b>현장(Group_ID)마다 다릅니다</b> (<code>Check_Travel_Hoist_Position_State</code> 14958~14986). 그 함수도 같은 방식의 현장 분기이므로 같이 cfg 로 묶어야 합니다.</li>
+<li>이 문서의 "이유"는 코드 구조에서 읽은 <b>추정</b>입니다. 실제 이유는 당시 담당자·일정을 확인해야 정확합니다.</li>
+<li>스터디 규칙에 따라 <code>Core/**</code> 는 수정하지 않았습니다. 위 스케치는 설계 제안일 뿐 어디에도 적용되지 않았습니다.</li>
+</ul>
+
+<h2>7. 한 문장 정리</h2>
+<div class="note">하드코딩은 "현장 격리·일정·파라미터 한계" 때문에 생긴 <b>합리적이었던 단기 해법</b>이지만, 10벌 복붙(약 41 KB)과 침묵 오동작 위험 때문에 <b>"공통 엔진 + 현장별 const 테이블 + 초기화 검증"</b>으로 점진 이전하는 것이 가장 적절한 방향입니다.</div>
+
+<div class="nav"><a href="index.html">← 목차</a> · <a href="03_Check_Trav_Lift_Position_No_Site_17.html">← Site_17 분석</a></div>
+</body></html>

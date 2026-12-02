@@ -1,0 +1,25 @@
+body { font-family: "Malgun Gothic", sans-serif; font-size: 11pt; line-height: 1.6; margin: 2cm auto; max-width: 1000px; color: #111; padding: 0 12px; }
+h1 { font-size: 20pt; border-bottom: 2px solid #333; padding-bottom: 8px; }
+h2 { font-size: 15pt; margin-top: 32px; color: #176; border-left: 6px solid #176; padding-left: 10px; }
+h3 { font-size: 12pt; margin-top: 20px; color: #333; }
+.meta { color: #666; font-size: 9.5pt; }
+.note { background: #f3f7f5; padding: 10px 14px; border-left: 4px solid #1a4; margin: 12px 0; }
+.warn { background: #fff6e8; padding: 10px 14px; border-left: 4px solid #e08a00; margin: 12px 0; }
+.bad  { background: #fdeeee; padding: 10px 14px; border-left: 4px solid #c33; margin: 12px 0; }
+.good { background: #eef8ee; padding: 10px 14px; border-left: 4px solid #2a8; margin: 12px 0; }
+table { width: 100%; border-collapse: collapse; margin: 10px 0 20px; font-size: 10pt; }
+th { background: #2c3e50; color: #fff; padding: 7px 8px; text-align: left; }
+td { border: 1px solid #ccc; padding: 6px 8px; vertical-align: top; }
+tr:nth-child(even) { background: #fafafa; }
+code, .path { font-family: Consolas, monospace; font-size: 9.5pt; color: #066; background: #f2f2f2; padding: 0 3px; border-radius: 3px; }
+pre { background: #1e2330; color: #e6e6e6; padding: 12px 14px; border-radius: 6px; overflow-x: auto; font-family: Consolas, monospace; font-size: 9.5pt; line-height: 1.45; }
+pre .ln { color: #7d8799; user-select: none; }
+pre .cm { color: #8fbf7f; }
+pre .hl { background: #3a4260; display: inline-block; width: 100%; }
+.flow { font-family: Consolas, monospace; background: #f7f7f7; border: 1px solid #ddd; padding: 12px; white-space: pre; overflow-x: auto; font-size: 9.5pt; }
+.toc a { text-decoration: none; color: #066; }
+.tag { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 9pt; color: #fff; background: #176; margin-right: 4px; }
+.tag.r { background: #c33; } .tag.o { background: #e08a00; } .tag.b { background: #2c6fb0; }
+.nav { margin-bottom: 20px; font-size: 10pt; }
+.nav a { color: #066; }
+@media print { h2 { page-break-before: auto; } pre { white-space: pre-wrap; } }

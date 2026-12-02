@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>08. 데이터 카드 · 이름 해독 · 검색 레시피</title>
+<link rel="stylesheet" href="style.css"></head><body>
+<div class="nav"><a href="index.html">← 목차</a> | <a href="07_예제_상위치하위치_위치제어모드.html">← 07 예제</a></div>
+
+<h1>08. 데이터 카드 · 이름 해독 · 검색 레시피</h1>
+<p class="meta">"이 데이터 가져다 쓰고 싶은데 뭐라고 검색하지?" 를 풀기 위한 <b>사전 + 방법론</b>입니다. 01~04 문서 내용 중 "찾는 법/읽는 법"에 해당하는 것을 한곳에 모았고, 05~07 과 연결됩니다. 원본(<code>Core/**</code>)은 읽기만 했습니다. 줄번호는 ±수 줄 흔들릴 수 있습니다.</p>
+<div class="note"><span class="tag">사실</span> 코드 확인 · <span class="tag o">추정</span> 정황 · <span class="tag r">주의</span> 함정</div>
+
+<h2>1. 가장 먼저: 검색은 "함수 이름"이 아니라 "값의 이름"으로</h2>
+<div class="flow">Cube/HAL 식 사고   : 함수 이름을 알아야 한다 (Ctrl+H "HAL_xxx")
+이 코드베이스 식  : 값(전역/구조체 필드)이 중심이다.  함수는 그 값을 "쓰는 놈"과 "읽는 놈"일 뿐
+
+[ 원하는 값 ]  ──(1) 값 이름 찾기──►  m_St / m_pgmEnv / m_ExtSEnv* / m_WorkData 안의 필드
+      │
+      ├─(2) Writer 찾기 : 그 필드에 "=" 하는 곳  (누가 값을 넣나)
+      ├─(3) Reader 찾기 : 그 필드를 읽는 곳    (누가 쓰나 = 내가 쓸 곳과 같은 자리)
+      └─(4) Caller 올라가기 : Writer 를 부르는 함수 → 주기(10ms/100ms/이벤트) 확인</div>
+
+<h3>1-1. 값 이름을 모를 때 — 증상에서 거꾸로</h3>
+<table>
+<tr><th>알고 있는 것</th><th>검색 시작점</th><th>이유</th></tr>
+<tr><td>Vexi 화면의 항목 이름(예: "상위치 오프셋")</td><td>Vexi 항목 → TML 코드(0xA6 등) → <code>com_tml.c</code> <code>case TY_*</code> → <code>rx*Set</code> → <code>Set_*</code> 함수 → 저장 구조체 필드</td><td>파라미터는 <b>Vexi → com_tml.c → SRM_Parameter.c → m_ExtSEnv*</b> 한 줄기 (05 문서 4장)</td></tr>
+<tr><td>지상반이 폴링하는 상태 비트</td><td><code>m_St.</code> 필드 → <code>User_Define.h</code> 구조체 정의 주석 → <code>com_tml.c</code> 0x30 응답 조립부</td><td>지상반이 보는 값은 거의 <code>m_St</code> 하나에서 나옴</td></tr>
+<tr><td>화면/지상반에 보이는 에러 번호</td><td><code>error_code.h</code> 번호(<code>ERROR1_*</code>) → <code>save_error_code(ERROR1_x, …)</code> 호출처</td><td>에러가 어디서 만들어지는지 호출처가 곧 조건</td></tr>
+<tr><td>인버터 쪽 값(현재위치/속도/상태)</td><td><code>m_St.Inv_St[INV_TRAVEL|INV_HOIST|INV_FORK_1]</code></td><td>Modbus 응답이 한 구조체로 모임 (<code>RxModbusTcpData</code> 6411~)</td></tr>
+<tr><td>"이 동작은 어느 RunMode?"</td><td><code>enumSRM_RUN_SEQ</code> (dev_SRM.h 1883~) → <code>SRM_Machine_Run_Process</code> 의 <code>case</code></td><td>06 문서 표</td></tr>
+<tr><td>임의의 mm/ms 숫자(하드코딩 상수)</td><td><code>DEF_*</code> (dev_SRM.h), <code>*_OFFSET_*</code>, <code>AUTO_TIMEOUT_*</code> (User_Define.h 2273 근처)</td><td>대부분 <code>#define</code> 이거나 파라미터 기본값</td></tr>
+</table>
+
+<h3>1-2. 실제 에디터 조작 (STM32CubeIDE / VS Code)</h3>
+<table>
+<tr><th>하고 싶은 일</th><th>키</th></tr>
+<tr><td>선언으로 이동 / 정의로 이동</td><td><b>F3</b> (Eclipse) · F12 (VS Code)</td></tr>
+<tr><td>이 필드를 쓰고 읽는 모든 곳</td><td>Ctrl+Alt+H(호출 계층) / <b>Ctrl+Shift+G</b> (참조 검색) / VS Code: Shift+F12</td></tr>
+<tr><td>프로젝트 전체 문자열 검색</td><td><b>Ctrl+H → File Search</b> 또는 터미널 <code>rg "LevelUpOffset" Core/Src</code></td></tr>
+<tr><td>"쓰는 곳"만 걸러보기</td><td><code>rg "m_St\.xxx\s*=[^=]" Core/Src</code> (대입), 읽는 곳은 <code>rg "m_St\.xxx\b"</code> 에서 대입 제외</td></tr>
+<tr><td>구조체 정의 보기</td><td>필드 위에서 F3 → <code>User_Define.h</code>의 <code>typedef struct</code> (주석에 단위/의미)</td></tr>
+</table>
+
+<h2>2. 이름 해독 사전</h2>
+<h3>2-1. 함수 접두어</h3>
+<table>
+<tr><th>접두어</th><th>의미 (코드에서 확인된 용례)</th><th>예</th></tr>
+<tr><td><code>rx…</code></td><td>TML 수신 핸들러(지상반/Vexi 명령 처리 후 응답 송신)</td><td><code>rxCmdStart</code>, <code>rxLiftDriveParamterSet</code></td></tr>
+<tr><td><code>tx…</code></td><td>송신 프레임 조립</td><td><code>txPutHeader</code>, <code>txCRCPort</code></td></tr>
+<tr><td><code>SRM_…</code></td><td>제어 시퀀스·명령 접수·모드(핵심 로직)</td><td><code>SRM_Fork_Work_Cmd</code>, <code>SRM_Machine_Run_Process</code>, <code>SRM_Manager</code></td></tr>
+<tr><td><code>Auto_Ctr_…</code></td><td><b>자동운전 이동 지령 발행</b> (검증 + PDO 래치 갱신)</td><td><code>Auto_Ctr_Lift</code> 2492, <code>Auto_Ctr_Travel</code> 2077</td></tr>
+<tr><td><code>Store_…</code></td><td>어딘가에 "적재/기록" (큐, PDO 래치, 상태 레코드)</td><td><code>Store_Work_Data*</code>, <code>Store_SRM_RxPDO*</code>, <code>Store_Fork_WorkStatus</code></td></tr>
+<tr><td><code>Save_… / Set_… / Default_… / …_Init</code></td><td>파라미터 계열: <b>Set_</b>=검증·클램프, <b>Save_</b>=플래시 저장, <b>Default_</b>/<b>_Init</b>=초기값</td><td><code>Set_Lift_LevelUpOffset</code> → <code>Save_Lift_Drive_Param</code></td></tr>
+<tr><td><code>Check_… / check_…</code></td><td>조건 판정(참/거짓 또는 에러코드 반환)</td><td><code>Check_SRM_Error_State</code>, <code>check_inverter_In_position_reach</code></td></tr>
+<tr><td><code>Get_… / Read_…</code></td><td>값 계산/조회 (대개 부작용 없음)</td><td><code>Get_Cell_Position_Add_Offset</code>, <code>Read_DelayTime</code></td></tr>
+<tr><td><code>Update_…</code></td><td>다른 영역의 값을 현재값에서 다시 만들어 동기화</td><td><code>Update_Maintanance_SRM_Setting_Data</code> 51861</td></tr>
+<tr><td><code>HMI_…</code></td><td>HMI(Modbus TCP) 갱신/수신 처리</td><td><code>HMI_UpLink</code>, <code>HMI_DownLink</code>, <code>HMI_ModbusTCP_Proc</code></td></tr>
+<tr><td><code>Motor_Brake_…</code></td><td>브레이크 릴레이 개방/폐쇄</td><td><code>Motor_Brake_Release / Motor_Brake_Enable</code></td></tr>
+</table>
+
+<h3>2-2. 이름 뒤 꼬리표 — 같은 이름 여러 개일 때</h3>
+<table>
+<tr><th>꼬리표</th><th>의미</th><th>어떻게 구분하나</th></tr>
+<tr><td><code>_1, _2, _3</code></td><td>(a) 인버터 <b>벤더/버전 변형</b>(<code>Store_SRM_RxPDO</code> / <code>_2</code> …) 또는 (b) <b>부분쓰기용 변형</b>(<code>Set_Lift_LevelUpOffset_1</code>: 항목 하나만 pWrBuf 에 반영) 또는 (c) 중복 구현의 사본</td><td>파라미터 <code>Set_*_1</code> 은 "(설정, 쓰기버퍼)" 2인자. PDO <code>_2</code> 는 호출부 <code>switch(m_Vendor)</code> 에서 선택</td></tr>
+<tr><td><code>_Site_N</code></td><td><b>현장(고객 사이트) 전용</b> 복제 함수 (예: <code>Check_Trav_Lift_Position_No_Site_17</code>)</td><td>호출부가 <code>ProjectNo</code>/<code>Group_ID</code> 문자열 비교로 분기 (03 문서 1장)</td></tr>
+<tr><td><code>_Fix</code></td><td>"Row 추가"처럼 후속 보강으로 인수를 늘린 버전</td><td><code>Store_Work_Data</code> vs <code>Store_Work_Data_Fix</code> (인수 차이 확인)</td></tr>
+<tr><td><code>Demo_Mode_1 / PCE_Demo_Mode_1 / Demo_Mode_2</code></td><td>프로젝트별 시험/데모 시퀀스</td><td><code>SRM_Demo_Run_Process</code> 가 <code>ProjectNo</code>로 분기 (67916~)</td></tr>
+</table>
+
+<h3>2-3. 변수/타입 접두어</h3>
+<table>
+<tr><th>형태</th><th>뜻</th><th>예</th></tr>
+<tr><td><code>m_xxx</code></td><td>모듈 전역(여러 함수가 공유) — <b>핵심은 거의 여기</b></td><td><code>m_St</code>, <code>m_pgmEnv</code>, <code>m_WorkData</code>, <code>m_ExtSEnv2</code></td></tr>
+<tr><td><code>s_xxx</code></td><td>함수 안 <code>static</code> (호출 간 유지되는 시퀀스 상태, 타이머)</td><td><code>s_RunStep</code>, <code>s_Over_Time</code></td></tr>
+<tr><td><code>nXxx</code></td><td>함수 지역 임시값 (<code>n</code> = number/지역)</td><td><code>nLiftInPos_Upper</code></td></tr>
+<tr><td><code>INT08U/S, INT16U/S, INT32U/S</code></td><td>부호·크기 명시 정수 (<code>U</code>=unsigned, <code>S</code>=signed)</td><td><b>필드 타입이 짧으면 오버플로·부호 문제</b>(07: LevelUpOffset=INT08U)</td></tr>
+<tr><td><code>…STR</code></td><td>구조체 타입</td><td><code>WorkCmdSTR</code>, <code>ParamLiftDriveSTR</code></td></tr>
+<tr><td><code>INV_TRAVEL / INV_HOIST / INV_FORK_1</code></td><td>인버터(축) 인덱스 — 배열 첨자로 쓰임 (<code>Inv_St[…]</code>, <code>DrvData[…]</code>)</td><td>"HOIST"=승강(Lift)</td></tr>
+<tr><td><code>POS_FORK_1/2</code></td><td>포크 번호(1번/2번)</td><td><code>Fork[POS_FORK_1]</code></td></tr>
+<tr><td><code>cbits[n]</code></td><td>비트 n 마스크 테이블 (<code>1&lt;&lt;n</code>) — 비트필드 검사용</td><td><code>OperationFlag &amp; cbits[2]</code></td></tr>
+</table>
+<div class="warn"><span class="tag r">이름 함정 3개</span> (05 문서에 상세)
+<ol>
+<li><code>ECAT_Manager</code> 옆 주석 "인버터 PDO 갱신" — <b>사실이 아님</b>. EtherCAT은 DIO/릴레이 슬레이브용. 인버터는 <b>Modbus TCP(FC23)</b>.</li>
+<li><code>…PDO…</code> 이름이 붙은 <code>Store_SRM_RxPDO*</code>·<code>m_SRM_RxPDOQ</code> 는 "<b>마지막 지령값 래치</b>"이지 작업 큐가 아님. 진짜 작업 큐는 <code>m_WorkData[]</code>.</li>
+<li><code>GoodsFlag_Or_MoveHome</code> 하나가 화물유무와 홈이동 두 뜻으로 쓰이는 흔적 — 주석과 코드가 어긋나는 곳이 있음 (07 문서 7장).</li>
+</ol></div>
+
+<h2>3. 데이터 카드 — 핵심 전역과 "누가 쓰고 누가 읽나"</h2>
+<table>
+<tr><th>데이터</th><th>정체</th><th>Writer (넣는 곳)</th><th>Reader (읽는 곳)</th></tr>
+<tr><td><code>m_St</code></td><td>장비 현재 상태 총괄. 지상반 0x30 응답의 원본</td><td>인버터 수신(<code>RxModbusTcpData</code>), 위치판정(<code>Check_Travel_Hoist_Position_State</code> 14926), RunMode, 알람</td><td>com_tml(응답), HMI, 모든 시퀀스</td></tr>
+<tr><td><code>m_St.SRM_Mode.Bit.{Auto,Manual,Force,Setup}</code></td><td>운전 모드 비트 (Setup&amp;&amp;Force = Trial_Run_Mode)</td><td>모드 스위치 처리, 지상반 명령</td><td>거의 모든 <code>rx*Set</code> (Setup 필요), <code>SRM_Fork_Work_Cmd</code>(Auto 필요)</td></tr>
+<tr><td><code>m_St.SRM_Status1.Bit.StartOn / Fault</code></td><td>운전 시작ON / 고장</td><td><code>SRM_Start_On</code> 47075 등, <code>save_error_code</code> 경로</td><td><code>SRM_Fork_Work_Cmd</code> 게이트 46046, 데모, 알람</td></tr>
+<tr><td><code>m_St.Inv_St[축]</code></td><td>인버터 상태(현재위치 <code>Current_Pos</code>, <code>Status1</code> 비트, 연결 등)</td><td><code>ModbusTCP_Com_SEW_*_Proc</code> 6720~ / <code>Get_Inverter_CurPosition</code> 1268</td><td>이동 완료 판정, 위치비트, 에러</td></tr>
+<tr><td><code>m_St.PosFork1.Position1.Bit.*</code></td><td>현재 위치 해석(Bay/Level/상위치·하위치 도착비트 등)</td><td><code>Check_Travel_Hoist_Position_State</code></td><td>지상반 응답, 시퀀스 조건</td></tr>
+<tr><td><code>m_St.ForkWork[0]</code></td><td><b>작업 상태 레코드</b> (WorkNum, OrderCode, OrderStatus_Fork/Move, OrderProcess_*)</td><td><code>Store_Fork_WorkStatus</code>, <code>Save_ForkMove_OrderStatus/Process</code></td><td>지상반 보고, 데모의 완료 폴링</td></tr>
+<tr><td><code>m_pgmEnv</code></td><td>MCU 내부 런타임: <code>SRM_RunMode</code>, <code>SRM_RunTimer</code>, <code>Move_Maintanence_Flag</code>, <code>PosSeq_*</code>, <code>Demo_Control</code>, <code>timer1ms</code></td><td>시퀀스·초기화</td><td>시퀀스</td></tr>
+<tr><td><code>m_WorkData[] / m_WorkCnt</code></td><td><b>작업 큐</b>(스텝별 목표 Trav/Lift 좌표, ForkAct, Step, Rack_fork_obstruction …)</td><td><code>Store_Work_Data*</code> 45002~45220 (<code>SRM_Fork_Work_Cmd</code>, <code>SRM_Start_On</code>, 보수이동)</td><td><code>SRM_Machine_Run_Process</code>(인덱스 <code>s_WorkInx</code>)</td></tr>
+<tr><td><code>m_ExtSEnv0 / 1 / 2 / m_ExtSEnv</code></td><td>외부 플래시 미러(파라미터): 0=랙/셀 설정(<code>CellConfig_*</code>, <code>RackConfig</code>), 1=스테이션(<code>StationEnv</code>), 2=구동(<code>TravDrive/LiftDrive/ForkDrive</code>), 무접두=장치(<code>mDevice.ProjectID</code>)</td><td><code>Save_*_Param</code> / <code>Set_*</code> (Vexi 쓰기)</td><td>모든 목표 계산, 한계 판정</td></tr>
+<tr><td><code>m_BKSram</code></td><td>BKPSRAM 정전복구 데이터 (<code>WorkInfo</code>)</td><td><code>saveBKSramBlock</code> (<code>SRM_Fork_Work_Cmd</code> 46836)</td><td>재기동 후 <code>SRM_Start_On</code> 47200~</td></tr>
+<tr><td><code>m_SRM_RxPDOQ[].Last_RxPDO</code> / <code>m_SRM_PO_Que_N.LastBuf</code></td><td>인버터로 <b>10 ms마다 재전송되는 최종 지령 래치</b></td><td><code>Store_SRM_RxPDO</code> 674 / <code>_2</code> 878 (← <code>Auto_Ctr_*</code>)</td><td><code>ModbusTCP_Com_Manager</code> 6923 → FC23 쓰기</td></tr>
+<tr><td><code>m_TestStatus.St[] / Ctrl[]</code></td><td>디버그용 임의 값 노출 슬롯 (<code>Set_TestStatus(DEBUG_STR_n, v)</code>)</td><td>개발자가 임시로 대입</td><td>외부 모니터링 경로(Vexi 화면 여부는 <span class="tag o">미확인</span> — <code>rg "m_TestStatus" Core/Src/com_tml.c</code> 로 확인)</td></tr>
+</table>
+
+<h2>4. 큐와 상태의 분리 — 한 장 요약 (02 문서의 핵심)</h2>
+<div class="flow">  지상반 0x41(작업번호 W) ──► SRM_Fork_Work_Cmd
+                                 │
+              ┌──────────────────┴──────────────────┐
+              ▼                                     ▼
+   m_WorkData[0..n]  (할 일)                m_St.ForkWork[0]  (보고서)
+   · 스텝별 목표좌표, ForkAct, Step           · WorkNum = W        ← "열쇠"
+   · RunMode 가 하나씩 꺼내 실행             · OrderStatus: NONE→DOING→COMPLETE(…)
+   · 완료되면 소멸/인덱스 증가                · OrderProcess: RX → MOVING → … → COMPLETE
+              │                                     ▲
+              └────────── 실행 결과로 갱신 ─────────┘
+
+왜 작업번호?  (1) 지상반이 "그 일 끝났나?"를 번호로 묻고 답을 받기 위해
+              (2) 목적지변경(CHG_DST)이 "진행 중인 그 작업"을 가리키기 위한 열쇠
+              (3) 정전 복구 시 BKSRAM 의 WorkNum 으로 재개/완료 판단</div>
+
+<table>
+<tr><th>분류</th><th>코드에서 확인된 이름</th></tr>
+<tr><td>OrderCode</td><td><code>ORDER_CODE_MOVE / STORE / UNSTORE / RACK_TO_RACK / STATION_TO_STATION / RACK_CHG_DST / STATION_CHG_DST / STICKY / NONE</code></td></tr>
+<tr><td>ForkAct (큐 스텝 종류)</td><td><code>WORK_MOVE_ONLY / WORK_FORK1_GET / WORK_FORK1_PUT / WORK_FORK1_STICKY</code> (주석: 0 없음, 1 1개적재 …)</td></tr>
+<tr><td>OrderStatus</td><td><code>WORK_STATUS_NONE / DOING / COMPLETE …</code></td></tr>
+<tr><td>OrderProcess(단계)</td><td><code>CMD_MOVE_STEP_RX / _COMPELTE</code>(철자 그대로), <code>CMD_FORK_STEP_RX / MOVING_FROM / MOVING_TO</code></td></tr>
+</table>
+
+<h2>5. 계산 로직 색인 (01·03 문서 요약)</h2>
+<table>
+<tr><th>주제</th><th>핵심 한 줄</th><th>문서</th></tr>
+<tr><td>S-커브 이동시간 <code>OperateTime</code></td><td>가속·정속·감속 7구간 누적시간 <code>t[0..7]</code>, 구간 길이는 이분법으로 수렴. 예 4100 ms. 이동 시작 시 <code>Set_All_Profile_Scurve</code>(Efficient_Drive 포함)로 계산되어 <b>타임아웃/모니터링 기준</b>으로 쓰임</td><td>01</td></tr>
+<tr><td>PosSeq(눈금) + 이진탐색</td><td>Bay/Level/스테이션/시작·끝 좌표를 정렬·중복제거한 배열 <code>PosSeq_*</code>(인덱스 1부터)에서 현재 좌표와 가장 가까운 눈금 인덱스를 이진탐색 → 위치번호</td><td>03</td></tr>
+<tr><td>스테이션 위치 판정 테이블</td><td><code>nLiftInPos_Upper1[0/1]</code> = 정위치대역 + <code>LevelUp/LevelDn</code> (07 문서 3장)</td><td>03/07</td></tr>
+<tr><td>현장별 함수 복제</td><td><code>_Site_N</code> 계열: 호출부가 프로젝트 문자열로 선택. 함수 크기 비교, 문제점 목록</td><td>03/04</td></tr>
+</table>
+
+<h2>6. 하드코딩 설계 평가 (04 문서 결론)</h2>
+<div class="note">현장별로 함수를 복제·하드코딩하는 방식은 <b>"동작 보존(검증된 현장 코드를 건드리지 않음)"</b>이라는 현실적 이유가 있고, 단기적으로는 합리적입니다. 다만 같은 계산이 396줄(<code>LevelUp/DnOffset</code> 한 예)로 흩어져 있어 <b>수정 시 누락 위험</b>이 큽니다. 권장 방향은 "<b>동작을 바꾸지 않고, 공통 계산 한 곳 + 설정 테이블</b>로 점진 이전"이며, 새 기능은 <b>기존 위치비트와 같은 계산식을 재사용</b>하는 것입니다 (상세: 04 문서 5장 로드맵, 6장 리스크).</div>
+
+<h2>7. 학습 순서 — 가성비 좋은 접근</h2>
+<ol>
+<li><b>값의 지도 먼저</b>: 3장의 전역 7~8개(<code>m_St, m_pgmEnv, m_WorkData, m_ExtSEnv*, PDO 래치</code>)만 외웁니다. 함수는 외우지 않습니다.</li>
+<li><b>시나리오 3개를 끝까지 추적</b> (각 1시간):
+ <ul>
+ <li>① 파라미터: Vexi 설정 → 플래시 → 목표 계산에 쓰임 (07 문서)</li>
+ <li>② 명령: 0x41 MOVE → 큐 → RunMode → PDO → 인버터 → 완료 보고 (06 문서)</li>
+ <li>③ 상태: 인버터 응답 → <code>m_St.Inv_St</code> → 위치비트 → 0x30 응답 (05 문서)</li>
+ </ul></li>
+<li><b>새 기능은 "가장 비슷한 기존 기능 1개"를 복제해 최소 수정</b>: 보수이동(<code>SRM_Move_Maintanence_Cmd</code>) → 단순 이동, MOVE 오더 → 셀 이동, 포크 진출 승강 → RunMode 직접.</li>
+<li><b>값으로 검증</b>: <code>Set_TestStatus</code> 슬롯(또는 디버거 Watch)에 중간값을 찍어 "계산 목표 = 예상 목표"부터 확인.</li>
+</ol>
+
+<h2>8. 처음부터 설계한다면 (통신/구조체/시퀀스) — 현실적 순서</h2>
+<table>
+<tr><th>단계</th><th>목표</th><th>완료 기준 (임베디드적 확인)</th></tr>
+<tr><td>0</td><td>보드 기본: 클럭, 1 ms 타이머(<code>timer1ms</code> 같은 단조 증가 tick), UART/Ethernet, 외부 플래시</td><td>1 ms tick 정확도, 에코/핑</td></tr>
+<tr><td>1</td><td><b>통신 프레임 계층</b> (STX/헤더/CRC/ETX, 수신 ISR → 링버퍼 → 파서) — 응답 규칙(<code>Cmd|0x80</code>) 포함</td><td>루프백/PC 툴에서 CRC 오류 주입 시험</td></tr>
+<tr><td>2</td><td><b>인버터 1축</b> 단독: 상태 읽기 + 속도 0 쓰기 + 통신 타임아웃(3 s → FAULT)</td><td>케이블 분리 시 FAULT, 복구 시 해제</td></tr>
+<tr><td>3</td><td><b>상태기계 3층</b>(Machine State / RunMode / 축 Sub Step) 뼈대와 에러 정지 경로 (90~97대) — 이동 시퀀스 1개만</td><td>정지/오류 어느 순간에도 브레이크·지령이 안전하게 정리</td></tr>
+<tr><td>4</td><td>파라미터 영속화(플래시+CRC, RAM 미러) + Vexi 설정 쓰기(Setup 모드 전용)</td><td>전원 재투입 후 값 유지, CRC 손상 시 기본값 복구</td></tr>
+<tr><td>5</td><td><b>목표 좌표 계산</b>(셀 정위치 + 오프셋)과 위치판정(in-position, 히스테리시스)</td><td>"도착 비트"와 "목표 계산식"이 같은 함수/식</td></tr>
+<tr><td>6</td><td>작업 큐 + 상태 레코드(작업번호) 분리, 지상반 연동</td><td>작업번호로 완료 질의 응답</td></tr>
+<tr><td>7</td><td>정전 복구(BKSRAM), 알람 체계, 다축/포크 확장, 현장 변형은 <b>설정 테이블</b>로</td><td>정전 시험, 변형 추가가 코드 복제 없이 가능</td></tr>
+</table>
+<div class="warn"><span class="tag r">원칙</span> ① 플래시 쓰기는 블로킹 — 통신 유지가 필요한 시점엔 하지 않는다(이 코드가 Setup 모드로 제한한 이유). ② 인버터로 나가는 지령은 <b>한 함수(검증+클램프)</b>를 거치게 한다. ③ 같은 계산식을 여러 곳에 복사하지 않는다.</div>
+
+<h2>9. 코딩 중 자주 펴볼 체크리스트</h2>
+<ul>
+<li>새 이동 지령 전: <code>Auto_Ctr_*</code>의 거부 조건(인버터 Ready/<b>Referenced</b>, <code>ManualDrive.StartPos/EndPos != 0</code>, 목표가 범위 안) 확인.</li>
+<li>새 RunMode 추가 전: <code>enumSRM_RUN_SEQ</code> 번호 충돌, <code>SRM_Machine_Run_Process</code> case 추가, 에러정지(<code>RUN_SEQ_ERROR_*</code>)에서 빠져나오는 경로, <code>STAND_BY</code> 진입 시 초기화 목록(58828~) 확인.</li>
+<li>완료 판정: <code>m_St.ForkWork[0].OrderStatus_Move == WORK_STATUS_COMPLETE</code> (이동) / <code>OrderStatus_Fork</code> (포크).</li>
+<li>값이 안 변할 때: 그 값의 Writer 가 <b>어느 주기(10 ms/100 ms/이벤트)</b>에 도는지, 해당 모드(Auto/Setup/StartOn) 조건에서만 도는지 먼저 확인.</li>
+<li>줄번호 이동 시: 함수명으로 재검색 (문서 줄번호는 현재 파일 기준 스냅샷).</li>
+</ul>
+
+<div class="nav"><a href="index.html">← 목차</a> | <a href="07_예제_상위치하위치_위치제어모드.html">← 07 예제</a></div>
+</body></html>

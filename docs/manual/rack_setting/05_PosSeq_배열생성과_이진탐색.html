@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>05. PosSeq 눈금 배열 생성과 이진탐색 원리</title>
+<link rel="stylesheet" href="style.css"></head><body>
+<div class="nav">
+  <a href="04_CellOffset_256KB_비트맵과_보정원리.html">← 04. CellOffset 256KB</a>
+  <span>05 / 10장</span>
+  <a href="06_실시간위치판정과_정위치비트.html">06. 실시간 위치판정과 정위치비트 →</a>
+</div>
+
+<h1>05. PosSeq 눈금 배열 생성과 이진탐색 원리</h1>
+<p class="meta">관련 소스: <code>Core/Src/dev_SRM.c</code> 10869~11620행 (<code>Create_Reference_Position</code> 및 <code>*_Binary_Search*</code> 8종)</p>
+
+<div class="note">Vexi에서 저장한 배열들(<code>CellConfig</code>, <code>StationEnv</code>, <code>ManualDrive</code>)이 런타임 배열 <code>m_pgmEnv.PosSeq_*</code>로 어떻게 합쳐지고 정렬되는지, 그리고 매 주기 현재 좌표(mm)로 인덱스를 찾는 이진탐색 수식을 분석합니다.</div>
+
+<h2>1. Create_Reference_Position() (dev_SRM.c:10869~11062) 완전 해부</h2>
+
+<h3>1-1. 진입 3중 가드 (하나라도 불만족 시 생성 안 됨!)</h3>
+<pre><span class="ln">10886</span>if (!Check_RackEnv_Config())    return;  <span class="cm">// "Rack" 코드 && BayCount>0 && LvCount>0</span>
+<span class="ln">10887</span>if (!Check_CellEnv_Config())    return;  <span class="cm">// "Cell" 코드 && BayCount>0 && LvCount>0</span>
+<span class="ln">10888</span>if (!Check_StationEnv_Config()) return;  <span class="cm">// "Stat" 코드 && TotalUseCnt > 0  ← ★ 함정!</span></pre>
+<div class="bad"><b>치명적 설계 결합</b>: <code>Check_StationEnv_Config()</code>는 <code>TotalUseCnt &gt; 0</code>일 때만 <code>1</code>을 반환합니다. 즉 <b>스테이션을 아직 1개도 등록하지 않은 테스트 장비에서는 랙·셀을 아무리 넣어도 <code>PosSeq</code> 눈금 배열이 아예 생성되지 않습니다!</b></div>
+
+<h3>1-2. 임시 배열 적재 규칙 (인덱스 1부터 채움, [0]=0 비움)</h3>
+<p>스택에 로컬 배열 <code>nPosSeq_X_Left[310]</code>, <code>nPosSeq_Y_Left[180]</code>, <code>nPosSeq_X_Right[310]</code>, <code>nPosSeq_Y_Right[180]</code> (약 3,920 Byte 스택 사용)을 잡고 아래 순서로 밀어 넣습니다:</p>
+
+<div class="flow">[주행 X축 — 좌/우 분리]
+  [0] = 0 (고정 빈칸)
+  [1] = m_ExtSEnv2.TravDrive.ManualDrive.StartPos               (수동 주행 하한)
+  [2 .. nBay+1] = m_ExtSEnv0.CellConfig_Left(또는 Right).BayPos[0 .. nBay-1]
+  [그 뒤 ..]    = StationSet[i].InPosition.TravPos
+                  (단, StationSet[i].ForkDepth < 0 이면 Left 배열에만, >= 0 이면 Right 배열에만 추가!)
+  [마지막]      = m_ExtSEnv2.TravDrive.ManualDrive.EndPos       (수동 주행 상한)
+
+[승강 Y축 — 좌/우 분리]
+  [0] = 0 (고정 빈칸)
+  [1] = m_ExtSEnv2.LiftDrive.ManualDrive.StartPos               (수동 승강 하한)
+  [2 .. nLv+1]  = m_ExtSEnv0.CellConfig_Left(또는 Right).LvPos[0 .. nLv-1]
+  [마지막]      = m_ExtSEnv2.LiftDrive.ManualDrive.EndPos       (수동 승강 상한)
+  ★ 핵심 비대칭: Y축에는 StationSet[i].InPosition.LiftPos 를 아예 넣지 않는다!</div>
+
+<h3>1-3. 버블정렬 + 인접 중복 제거 (10940~11056행)</h3>
+<pre><span class="ln">10940</span>for (i = 0; i &lt; nCell_X_Left; i++) {
+<span class="ln">10942</span>    c = 0;
+<span class="ln">10943</span>    for (j = 0; j &lt; (nCell_X_Left - 1); j++) {
+<span class="ln">10945</span>        if (nPosSeq_X_Left[j] &gt; nPosSeq_X_Left[j + 1]) { <span class="cm">/* swap */</span> c++; }
+<span class="ln">10952</span>    }
+<span class="ln">10953</span>    if (c == 0) break;
+<span class="ln">10954</span>}
+<span class="ln">10957</span>q = 1;
+<span class="ln">10958</span>for (i = 1; i &lt; nCell_X_Left; i++) {
+<span class="ln">10960</span>    if (nPosSeq_X_Left[i] != m_pgmEnv.PosSeq_X_Left[q - 1])
+<span class="ln">10962</span>        m_pgmEnv.PosSeq_X_Left[q++] = nPosSeq_X_Left[i];
+<span class="ln">10964</span>}
+<span class="ln">10966</span>m_pgmEnv.PosSeqCnt_X_Left = q;</pre>
+
+<div class="warn"><b>여기서 반드시 짚고 넘어갈 숨은 결함 3가지 (<span class="tag">사실</span>)</b>
+<ol>
+<li><b>재호출 시 기존 <code>m_pgmEnv.PosSeq_*</code>를 0으로 초기화하지 않음!</b><br>
+<code>q = 1</code>일 때 첫 비교는 <code>nPosSeq[1] != m_pgmEnv.PosSeq[0](=0)</code>이라 정상이고 이후 덮어쓰지만, 새 눈금 개수가 이전보다 줄어들면 <code>q</code> 뒤쪽 인덱스에 예전 쓰레기 좌표가 남습니다(단, <code>PosSeqCnt = q</code>까지만 쓰면 무방하나 <code>mid + 1</code> 참조 시 경계 주의).</li>
+<li><b>음수 좌표 불가</b>: 버블정렬이 <code>j = 0</code>부터 돕니다! 모든 좌표가 양수일 때는 <code>nPosSeq[0] = 0</code>이 가장 작아 제자리를 지키지만, 만약 원점 앞쪽 음수 좌표(예: <code>StartPos = -100</code>)가 들어오면 <code>[0]</code>번 칸으로 미끄러져 들어가고 <code>0</code>이 <code>[1]</code>번 유효 눈금으로 둔갑합니다!</li>
+<li><b>데이터 정체성(Tag) 소실</b>: 정렬·중복제거가 끝난 <code>PosSeq_X[k]</code>에는 숫자(mm)만 남고, 그 칸이 <code>ManualStart</code>인지, <code>Bay 5</code>인지, <code>Station 2</code>인지 구분할 꼬리표가 완전히 사라집니다(→ 08장 문제의 근원).</li>
+</ol></div>
+
+<h2>2. 수치로 보는 PosSeq 생성 예시</h2>
+<div class="flow">입력 가정 (우측 랙):
+  ManualDrive : StartPos = 500, EndPos = 4500
+  CellConfig  : BayPos = [1000, 2000, 3000, 4000]  (Bay 1~4)
+  StationEnv  : St1(우, Trav=500), St2(우, Trav=2500), St3(우, Trav=3000)
+
+적재 직후 nPosSeq_X_Right (nCell = 10):
+  idx:  [0]  [1]   [2]   [3]   [4]   [5]   [6]   [7]   [8]   [9]
+  val:   0,  500, 1000, 2000, 3000, 4000,  500, 2500, 3000, 4500
+
+버블정렬 후:
+        0,  500,  500, 1000, 2000, 2500, 3000, 3000, 4000, 4500
+
+중복제거 후 m_pgmEnv.PosSeq_X_Right (PosSeqCnt_X_Right = 8):
+  idx:  [0]  [1]        [2]     [3]     [4]      [5]         [6]     [7]
+  val:   0,  500,      1000,   2000,   2500,    3000,       4000,   4500
+  실체: 빈칸 Start+St1  Bay1    Bay2   ★St2끼어듦 Bay3+St3합체 Bay4    End
+
+→ 주목! Bay1=idx2, Bay2=idx3 인데 St2(2500) 때문에 Bay3=idx5, Bay4=idx6 으로 밀렸고,
+        St3(3000)은 Bay3(3000)과 중복 제거되어 눈금이 1개로 합쳐졌습니다!</div>
+
+<h2>3. 이진탐색 함수 8종 비교 (구형 vs 신형 <code>_1</code>)</h2>
+<table>
+<tr><th>함수군</th><th>탐색 인덱스 범위</th><th>특징 및 실제 호출처</th></tr>
+<tr><td><b>구형 4종</b><br><code>Travel_Postion_Binary_Search_Left</code><br><code>Travel_Point_Binary_Search_Right</code><br><code>Lift_Position_Binary_Search_Left/Right</code></td><td><code>1 ~ (nMaxCount - 2)</code><br>(전체 <code>PosSeq</code> 범위)</td><td>· <code>Site_5</code> 등에서 호출.<br>· 특히 구형 <code>Lift_Position_Binary_Search_*</code>(11394행)는 경계에 <code>nPoint_upper += LevelUpOffset; nPoint_lower += LevelDnOffset;</code>을 가산하고 <b><code>return nMid_Point + 1;</code></b>을 반환해 신형과 반환 인덱스가 1 다름!</td></tr>
+<tr><td><b>신형 <code>_1</code> 4종</b><br><code>Travel_Postion_Binary_Search_Left_1</code><br><code>Travel_Point_Binary_Search_Right_1</code><br><code>Lift_Position_Binary_Search_Left/Right_1</code></td><td><code>InPos_Start_* ~ InPos_End_*</code><br>(Bay 1 ~ 마지막 Bay 범위로 한정!)</td><td>· <b><code>Site_8 ~ Site_17</code> 대부분이 사용.</b><br>· 양 끝 이웃과의 절반 거리(<code>&gt;&gt; 1</code> = 나누기 2)를 경계(Voronoi 분할)로 잡아 가장 가까운 눈금 인덱스를 반환.</td></tr>
+</table>
+
+<h3>신형 <code>_1</code> 이진탐색의 경계 수식 (11250~11261행)</h3>
+<pre><span class="ln">11251</span>nMid_Point   = (nFirst_Point + nEnd_Point) / 2;
+<span class="ln">11253</span>nPoint_Diff_0 = (PosSeq_X_Left[nMid_Point + 1] - PosSeq_X_Left[nMid_Point]) &gt;&gt; 1; <span class="cm">// 우측 이웃과의 반거리</span>
+<span class="ln">11254</span>nPoint_Diff_1 = (PosSeq_X_Left[nMid_Point] - PosSeq_X_Left[nMid_Point - 1]) &gt;&gt; 1; <span class="cm">// 좌측 이웃과의 반거리</span>
+<span class="ln">11256</span>nPoint_upper = PosSeq_X_Left[nMid_Point] + nPoint_Diff_0;
+<span class="ln">11257</span>nPoint_lower = PosSeq_X_Left[nMid_Point] - nPoint_Diff_1;
+<span class="ln">11259</span>if ((nPostion &lt;= nPoint_upper) &amp;&amp; (nPostion &gt;= nPoint_lower)) return nMid_Point;</pre>
+
+<div class="warn"><b>미세한 정수 나눗셈 빈틈(1mm 사각지대)</b><br>
+두 눈금 간격이 <b>홀수</b>(예: 1000mm와 1501mm, 차이 501mm)이면 <code>501 &gt;&gt; 1 = 250</code>이 되어 1000의 상한은 <code>1250</code>, 1501의 하한은 <code>1501 - 250 = 1251</code>이 됩니다(정수론적으로 겹치지 않고 딱 맞물림). 단, <code>Lift_Position_Binary_Search_Left_1</code>(11545행)은 루프 탈출 시 <code>return -1</code>을 반환하는 반면 <code>Travel_*_1</code>(11273행)은 <code>return nMid_Point</code>를 반환하는 비일관성이 있습니다.<br>
+또한 <code>nMid_Point == PosSeqCnt - 1</code>(배열 맨 끝 유효 원소)일 때 <code>PosSeq[nMid_Point + 1]</code>(= 0 또는 쓰레기값)을 읽게 되므로, 만약 <code>EndPos == 마지막 BayPos</code>여서 중복 제거로 마지막 인덱스가 곧 <code>InPos_End</code>가 되면 <b><code>nPoint_Diff_0</code>이 음수로 터지는 배열 경계 버그</b>가 숨어 있습니다! (실무에선 항상 <code>ManualDrive.EndPos &gt; 마지막 BayPos</code>로 세팅해 마지막에 여유 눈금 1개가 남아서 우연히 안 터지고 있는 상태입니다.)</div>
+
+<div class="nav">
+  <a href="04_CellOffset_256KB_비트맵과_보정원리.html">← 04. CellOffset 256KB</a>
+  <span>05 / 10장</span>
+  <a href="06_실시간위치판정과_정위치비트.html">06. 실시간 위치판정과 정위치비트 →</a>
+</div>
+</body></html>

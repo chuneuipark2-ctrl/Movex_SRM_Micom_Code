@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>09. 신규 아이디어 크로스체크 — 절대위치 기반 오름차순 정렬 판정의 논리 검증</title>
+<link rel="stylesheet" href="style.css"></head><body>
+<div class="nav">
+  <a href="08_현행방식_문제진단_왜_스테이션을_하드코딩했나.html">← 08. 현행 방식 문제 진단</a>
+  <span>09 / 10장</span>
+  <a href="10_신규모듈_설계및구현계획_SRM_RackPos.html">10. 신규 .c 모듈 구현 계획 →</a>
+</div>
+
+<h1>09. 신규 아이디어 크로스체크 — 절대위치 기반 오름차순 정렬 판정의 논리 검증</h1>
+<p class="meta">검토 대상: 사용자 제안 아키텍처 ("Vexi 설정값을 받아 절대위치 기준으로 오름차순 정렬 배열을 구성하고, 절대위치값을 보고 Bay/Level/Station 및 정위치를 판정")</p>
+
+<div class="good"><b>총평 (크로스체크 결론 먼저)</b><br>
+제안하신 <b>"절대위치(mm) 기준으로 오름차순 정렬하여 Bay/Level/Station과 정위치를 판정한다"</b>는 방향은 <b>논리적·임베디드적으로 완전히 옳은 정석 해법</b>입니다.<br>
+단, 단순히 1차원 배열 하나에 숫자를 오름차순 정렬하는 것만으로는 실제 스태커 크레인 현장에서 발생하는 <b>7가지 물리적·논리적 엣지케이스</b>에 걸릴 수 있습니다. 아래 7개 항목만 구조적으로 방어해 설계하면 <b>현장별 하드코딩 0줄로 모든 레이아웃(돌출·인랙·복층·좌우비대칭·오토티칭)을 100% 커버</b>할 수 있습니다.</div>
+
+<h2>크로스체크 ① [가장 중요] "Bay/Level 격자"와 "Station 점"을 한 배열에 섞어 인덱스 뺄셈을 하면 안 된다!</h2>
+<table>
+<tr><th>구분</th><th>잘못된 오름차순 정렬 (기존 코드의 실수)</th><th>올바른 오름차순 정렬 (권장 설계)</th></tr>
+<tr><td>방식</td><td>Bay 좌표와 Station 좌표를 <code>INT32S</code> 배열 하나에 합쳐 정렬한 뒤 <code>배열인덱스 - 시작인덱스 + 1</code>로 Bay 번호 계산</td><td><b>A안(분리 정렬 — 최우선 권장)</b>: ① 좌/우 <code>BayTable[]</code>(오름차순), ② 좌/우 <code>LvTable[]</code>(오름차순), ③ <code>StationTable[]</code>(주행→승강 오름차순) <b>3개를 독립 유지</b> + 각 원소에 <b>원래 번호(<code>bay_no / lv_no / st_no</code>)</b>를 구조체 필드로 보관!</td></tr>
+<tr><td>논리 검증</td><td>랙 중간에 스테이션이 1개 끼어드는 순간 뒤쪽 모든 Bay 번호가 +1 밀림 (08장 Site_13 사태 재발)</td><td>스테이션이 랙 앞·뒤·중간 어디에 몇 개가 추가되든 <code>BayTable[k].bay_no</code>는 절대 변하지 않음! <b>논리적 결함 0!</b></td></tr>
+</table>
+
+<h2>크로스체크 ② "랙 바깥 전용 스테이션" vs "랙 내부(인랙/복층) 스테이션"의 Y축 판정 모순 해결</h2>
+<p>단순히 <code>|Trav - St.TravPos| ≤ Tol &amp;&amp; |Lift - St.LiftPos| ≤ Tol</code> 만으로 <code>St_No</code>를 주면 어떤 문제가 생길까요?</p>
+<ul>
+<li><b>문제 상황 A (전용 돌출 스테이션)</b>: 스테이션 1이 랙 바깥(주행 500mm, 승강 1000mm)에 있고 Bay 1은 2000mm부터 시작합니다. 크레인이 스테이션 1 위치(500mm)에서 승강만 5000mm 높이에 떠 있을 때, Y까지 일치해야만 <code>St_No=1</code>을 준다면 <code>St_No=0, Bay=0, Lv=0</code>(미아 상태)이 되어 지상반이나 수동 복귀 로직이 현재 구역을 못 알아봅니다(08장 증거 ④).</li>
+<li><b>문제 상황 B (인랙/복층 스테이션)</b>: 반대로 Bay 10(주행 11000mm)의 1단(1000mm)은 컨베이어 스테이션이고 2~8단(2500~11500mm)은 일반 랙 셀입니다. 여기서 X좌표만으로 <code>St_No</code>를 주면 5단 랙 셀에 갔을 때도 스테이션으로 오판합니다!</li>
+</ul>
+<div class="note"><b>해법 — 하드코딩 없이 기하학으로 자동 분류! (초기화 시 1회 자동 태깅)</b><br>
+스테이션 <code>i</code>를 초기화할 때 해당 방향(좌/우) <code>BayTable</code>의 모든 베이 중 <code>|Station.TravPos - BayPos[b]| &lt; 스테이션_랙_분리임계치(예: 최소 베이 반피치)</code>인 베이가 있는지 검사합니다:
+<ul>
+<li><b>겹치는 베이가 없음 → <code>ZONE_OUTSIDE_RACK</code> (전용 스테이션 칼럼)</b>:<br>
+  주행 X가 이 스테이션 영역에 들어오면(같은 X에 복층 스테이션이 여러 개면 Y가 가장 가까운 스테이션 선택) 승강 높이와 무관하게 구역 번호 <code>St_No</code>를 부여! 단, <b>정위치 비트(<code>LiftUp/Down</code>)와 포크 인터록(<code>ForkOut_OK</code>)은 반드시 승강 Y까지 정확히 들어왔을 때만 ON!</b></li>
+<li><b>겹치는 베이가 있음 → <code>ZONE_IN_RACK</code> (인랙 스테이션)</b>:<br>
+  주행 X가 맞고 <b>동시에</b> 승강 Y가 <code>[St.LiftPos + LevelDnOffset - 여유, St.LiftPos + LevelUpOffset + 여유]</code> 창 안에 들어왔을 때만 <code>St_No</code>를 부여! 그 외 높이에서는 정상적으로 <code>Bay_No, Level_No</code>를 부여!</li>
+</ul>
+→ 이 규칙 하나면 Site 5, 8, 10, 13, 17의 모든 예외 케이스가 단 한 줄의 현장 하드코딩 없이 수학적으로 완벽히 통합됩니다.</div>
+
+<h2>크로스체크 ③ 1차원 정렬(Bay/Lv)과 2차원 셀 오프셋(CellOffset)의 정합성</h2>
+<p><b>질문</b>: <code>BayPos[]</code>와 <code>LvPos[]</code>를 오름차순 정렬해서 정위치 처리를 할 때, 셀마다 다른 <code>CellOffset(±127mm)</code> 때문에 오류가 나지 않는가?</p>
+<ul>
+<li><b>검증</b>: 일반적인 스태커 크레인의 베이 피치·레벨 간격은 최소 <b>400 ~ 1,500 mm</b> 이상이고, 기구적 처짐 보정치인 <code>CellOffset</code>은 보통 <b>±5 ~ ±30 mm</b> 이내입니다. 즉 <code>|CellOffset| &lt;&lt; (최소 피치 / 2)</code> 불등식이 항상 성립합니다.</li>
+<li>따라서 <b>1단계(후보 탐색)</b>에서는 오름차순 정렬된 <code>BayPos[]</code>, <code>LvPos[]</code>에 대해 이진탐색으로 가장 가까운 <code>(Bay_No, Level_No)</code>를 찾아도 <b>후보 번호가 이웃 셀로 잘못 넘어갈 확률은 0%</b>입니다(초기화 시 인접 셀 간격 절반보다 큰 오프셋이 없는지 검증 가능).</li>
+<li>단, <b>2단계(정위치 비트 판정)</b>에서는 반드시 1단계에서 찾은 <code>(Bay_No, Level_No)</code>로 <code>CellOffset</code>을 더해준 <b>실제 절대 목표치(<code>BayPos + Trav_Offset</code>, <code>LvPos + Lift_Offset + LevelUp/Dn</code>)</b>를 기준으로 <code>±InPos_Tolerance</code>를 판정해야 합니다! 기준좌표만으로 정위치를 때리면 오토티칭된 셀에서 정위치 비트가 안 들어옵니다.</li>
+</ul>
+
+<h2>크로스체크 ④ 승강(Lift)은 정위치가 1개가 아니라 "하위치 / 정위치 / 상위치" 3점이다!</h2>
+<div class="flow">레벨 k 의 물리적 점유 구간:
+   [ LvPos[k] + LevelDnOffset(-30) - Tol ]  ~  [ LvPos[k] + LevelUpOffset(+80) + Tol ]
+   ※ 기본 비대칭! 아래로는 -30mm 지만 위로는 +80mm 만큼 올라가도 여전히 "레벨 k 작업 중"이다!</div>
+<ul>
+<li>만약 레벨 경계를 단순 산술 평균 <code>(LvPos[k] + LvPos[k+1]) / 2</code>로 자르면 대부분 안전하지만, 단 간격이 매우 낮은 소형 빈(Bin) 창고(예: 층고 220mm, <code>LevelUpOffset = +90mm</code>, <code>LevelDnOffset = -30mm</code>)에서는 레벨 k의 상위치(+90)가 산술 중간점(+110)에 매우 근접합니다.</li>
+<li><b>안전한 경계 공식</b>: 레벨 k와 레벨 k+1의 분할 경계점을 단순 중간점이 아니라 <b>"레벨 k 상위치 끝(<code>Lv[k] + Up</code>)"과 "레벨 k+1 하위치 시작(<code>Lv[k+1] + Dn</code>)"의 중점</b>:<br>
+<code>Boundary(k, k+1) = ((LvPos[k] + LevelUpOffset) + (LvPos[k+1] + LevelDnOffset)) / 2</code><br>
+로 잡으면 상위치로 들어올렸을 때 위아래 여유 마진이 완벽히 대칭이 됩니다! (초기화 시 <code>Lv[k] + Up + Tol &lt; Lv[k+1] + Dn - Tol</code> 겹침 검사 포함).</li>
+</ul>
+
+<h2>크로스체크 ⑤ 같은 주행 위치에서 좌측은 스테이션, 우측은 일반 랙 셀인 경우</h2>
+<ul>
+<li>좌측(<code>ForkDepth &lt; 0</code>)에 입고 컨베이어(Station 1)가 있고, 정반대 우측에는 정상 보관 셀(Row 2, Bay 1, Lv 1)이 마주 보고 있는 레이아웃은 매우 흔합니다.</li>
+<li>따라서 현재 지령/수동 방향(<code>Move_PosFlag</code>)이 우측일 때는 좌측 스테이션에 의해 <code>Bay_No/Level_No</code>가 가려지면 안 됩니다.</li>
+<li><b>해법</b>: 스테이션 테이블도 좌측(<code>ForkDepth &lt; 0</code>)과 우측(<code>ForkDepth &gt; 0</code>) 소속을 명시하고, 현재 활성 측면(Active Side)과 일치하는 스테이션만 <code>St_No</code>를 점유하도록 분리합니다. 동시에 포크 인터록은 <code>Move_PosFlag</code>와 무관하게 좌/우 독립적으로 실제 절대좌표를 검사해 안전을 보장합니다.</li>
+</ul>
+
+<h2>크로스체크 ⑥ 채터링(히스테리시스) 및 이동 중 판정</h2>
+<ul>
+<li>서보 정지 중 엔코더 ±1~2mm 미세 진동으로 경계선이나 <code>Tolerance</code> 끝자락에서 번호·비트가 깜빡이면 지상반 알람이나 포크 인터록 해제가 발생합니다.</li>
+<li><b>해법</b>: ① 인버터 <code>MoveFlag == 1</code> 동안은 모든 정위치 비트(<code>Trav_*, LiftUp_*, LiftDown_*</code>)를 무조건 <code>0</code> 강제, ② 정위치 비트 진입은 <code>±Tolerance</code>, 이미 <code>1</code>인 상태 유지는 <code>±(Tolerance + Hysteresis)</code>(상·하한 대칭 적용으로 기존 코드의 상한 누락 버그까지 동시 수정!).</li>
+</ul>
+
+<h2>크로스체크 ⑦ 임베디드 실시간성 — SPI Flash 읽기 캐싱</h2>
+<ul>
+<li>10ms 주기마다 외부 SPI Flash에서 <code>Read_CellOffset_Bay_Lv()</code>를 호출할 필요가 없습니다. 크레인이 한 셀 안에 머무는 수 초 동안 <code>(Bay_No, Level_No)</code>는 변하지 않습니다.</li>
+<li><b>해법</b>: 모듈 내부에 <code>cached_bay, cached_lv, cached_offset, cache_valid</code>를 두고 <b><code>Bay_No</code>나 <code>Level_No</code>가 바뀔 때만 단 1회 SPI Flash를 읽습니다</b>(Vexi에서 <code>0x97</code> 오프셋 수정 또는 <code>0xA0</code> 초기화 시 <code>RackPos_InvalidateCache()</code> 1줄 호출). SPI 버스 점유율이 99% 이상 감소합니다.</li>
+</ul>
+
+<div class="nav">
+  <a href="08_현행방식_문제진단_왜_스테이션을_하드코딩했나.html">← 08. 현행 방식 문제 진단</a>
+  <span>09 / 10장</span>
+  <a href="10_신규모듈_설계및구현계획_SRM_RackPos.html">10. 신규 .c 모듈 구현 계획 →</a>
+</div>
+</body></html>

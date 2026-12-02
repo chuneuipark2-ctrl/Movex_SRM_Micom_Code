@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>07. 예제 — Vexi 상위치/하위치로 움직이는 위치제어 모드 개발 가이드</title>
+<link rel="stylesheet" href="style.css"></head><body>
+<div class="nav"><a href="index.html">← 목차</a> | <a href="06_머신런_상태흐름.html">← 06 머신런</a> | <a href="08_데이터카드_이름해독_검색레시피.html">08 사전/검색 →</a></div>
+
+<h1>07. 예제 — "Vexi에 설정한 상위치/하위치로 움직이는 위치제어 모드" 개발 가이드</h1>
+<p class="meta">이 문서는 <b>해설서(대략 지도)</b>입니다. 세부 구현은 아래 "따라갈 코드 목록"의 함수를 직접 열어 확인하세요. 줄번호는 현재 워크스페이스 기준(±수 줄). 원본(<code>Core/**</code>)은 수정하지 않았고, 제안 코드는 "설계 스케치"로만 실었습니다.</p>
+
+<div class="note">표기: <span class="tag">사실</span> 코드 직접 확인 · <span class="tag o">추정</span> 정황 추정(확인법 병기) · <span class="tag r">주의</span> 함정</div>
+
+<h2>0. 질문 4개에 대한 한 장 답</h2>
+<table>
+<tr><th>질문</th><th>답 (한 줄)</th><th>자세히</th></tr>
+<tr><td>① Vexi에서 설정한 상/하위치 값은 MCU 어디에 있나?</td><td><b><code>m_ExtSEnv2.LiftDrive.LevelUpOffset / LevelDnOffset</code></b> (공통, 기본 +80 / −30 mm) 와 <b><code>m_ExtSEnv1.StationEnv.StationSet[n].LevelUpOffset / LevelDnOffset</code></b> (스테이션별). 절대 높이가 아니라 <b>"셀(레벨) 정위치에 더하는 오프셋"</b>입니다.</td><td>1~3장</td></tr>
+<tr><td>② 그 값을 어디서 읽어 어떻게 목표 위치로 만드나?</td><td><b>상위치 = 레벨 정위치 + LevelUpOffset, 하위치 = 레벨 정위치 + LevelDnOffset</b>. 레벨 정위치는 <code>m_ExtSEnv0.CellConfig_Left/Right.LvPos[Level−1] + 셀보정(Lift_Left/Right)</code>. 이미 쓰는 함수: <code>Get_Cell_Position_Add_Offset()</code>(정위치) + 호출부에서 Up/Dn 가산.</td><td>3~4장</td></tr>
+<tr><td>③ 큐(<code>m_WorkData[]</code>)에 넣어야 하나, 인버터 PDO에 직접 써야 하나?</td><td><b>PDO를 코드에서 직접 쓰는 일은 없습니다.</b> 승강/주행 이동은 항상 <code>Auto_Ctr_Lift/Travel()</code> → <code>Store_SRM_RxPDO*</code> → (10 ms 통신) 경로입니다. 선택지는 "누가 <code>Auto_Ctr_Lift</code>를 부르나"입니다: <b>(A) 작업 큐 + 기존 이동 시퀀스</b> 또는 <b>(B) 새 RunMode case에서 직접</b>. 기존 코드엔 이 두 패턴이 이미 공존합니다.</td><td>5장</td></tr>
+<tr><td>④ 그때 머신런(RunMode)은 어떻게 흐르나?</td><td>(A) <code>STAND_BY → START → PREPARE_MOVE_0 → (BRAKE_RELEASE) → MOVE_BEFORE_DELAY → START_MOVE_0 → START_MOVE_1 → TRAV_LIFT_MOVING → AFTER_MOVE → COMPLETE → STAND_BY</code>. (B) 같은 뼈대에 새 case 2~3개.</td><td>6장</td></tr>
+</table>
+
+<div class="good"><b>가장 중요한 발견</b> — 이 요구와 거의 같은 기능이 이미 있습니다.
+<ul>
+<li><code>ORDER_CODE_MOVE</code> 오더(0x41)는 <b>화물 상태에 따라 상위치/하위치로 자동 선택</b>합니다 (<code>GoodsFlag_Or_MoveHome==1 → +LevelUpOffset, 아니면 +LevelDnOffset</code>, dev_SRM.c 46290–46299 / 스테이션 46246–46252).</li>
+<li><code>OperationFlag</code> 의 <b>bit2(0x04)</b> 를 세우면 "<b>승강 오프셋 적용 안함</b>" = <b>정위치</b>로 이동 (46285–46288).</li>
+<li>즉 <b>상위치 / 정위치 / 하위치 3종 이동은 MOVE 오더 + (화물 플래그, OperationFlag bit2) 조합</b>으로 구현 가능한 구조입니다. 그리고 사용자의 진행 중 코드 <code>SRM_PCE_Demo_Mode_1</code> 머리 주석이 정확히 "상위치 이동모드 / 정위치 이동모드 / 하위치 이동모드"를 적어 둔 바로 그 구조입니다 (67759–67765).</li>
+</ul></div>
+
+<h2>1. "상위치/하위치"의 정체</h2>
+<div class="flow">승강 높이축(mm)
+
+   상위치  ────  레벨정위치 + LevelUpOffset   (기본 +80 mm)   ← 포크가 팔레트 아래에서 위로 올라가 들어올린 높이 / 내려놓기 직전 높이
+   정위치  ────  레벨정위치 (CellConfig.LvPos[n] + 셀보정)
+   하위치  ────  레벨정위치 + LevelDnOffset   (기본 −30 mm)  ← 포크가 팔레트 아래로 들어갈 때의 높이 (내려놓은 직후 높이)
+
+   적재(GET) :  하위치로 도착 → 포크 진출 → [상승 = 현재 + Up + |Dn|] → 포크 복귀
+   이재(PUT) :  상위치로 도착 → 포크 진출 → [하강 = 현재 − Up − |Dn|] → 포크 복귀
+   (기본값 기준 상승/하강 스트로크 = 80 + 30 = 110 mm)</div>
+<p><span class="tag">사실</span> 기본값: <code>DEF_LT_LEVEL_UP_MM (80)</code>, <code>DEF_LT_LEVEL_DOWN_MM (−30)</code> (dev_SRM.h 1651–1652). 파라미터 초기화에서 <code>nInitParam.LevelUpOffset = DEF_LT_LEVEL_UP_MM</code> (SRM_Parameter.c 5107–5108).</p>
+
+<h3>같은 이름의 값이 4곳에 있다</h3>
+<table>
+<tr><th>위치</th><th>타입</th><th>쓰임</th></tr>
+<tr><td><code>ParamLiftDriveSTR</code> (플래시 저장, User_Define.h 2594–2595)</td><td><code>INT08U LevelUpOffset; INT08S LevelDnOffset</code></td><td>실사용 원본 → <code>m_ExtSEnv2.LiftDrive</code></td></tr>
+<tr><td><code>ParamLiftDriveComSTR</code> (Vexi 통신, 2624–2625)</td><td><code>INT08S, INT08S</code></td><td>통신 구조체</td></tr>
+<tr><td><code>StationSTR</code> (1267–1268) / <code>StationSet_t</code> (1361–1362)</td><td><code>INT08S, INT08S</code> / <code>INT08U, INT08S</code></td><td>스테이션별 개별값 (<code>m_ExtSEnv1.StationEnv.StationSet[n]</code>)</td></tr>
+<tr><td><code>RackConfigSTR / RackConfigComSTR</code> (1284–1285, 1299–1300)</td><td><code>INT08S, INT08S</code></td><td><b>Src 전체 검색 결과 <code>RackConfig.LevelUpOffset</code> 사용처 없음</b> — 필드만 존재(과거 구조의 흔적으로 보임 <span class="tag o">추정</span>)</td></tr>
+</table>
+<div class="warn"><span class="tag r">주의</span> <b>부호/타입 불일치</b>: 플래시용 <code>ParamLiftDriveSTR</code>의 <code>LevelUpOffset</code>은 <b>unsigned(INT08U)</b>, 통신용은 <b>signed</b>입니다. 상위치에 음수를 허용하는 모드를 만들 때는 이 한 바이트의 부호 해석이 달라질 수 있으니(통신 → 플래시 저장 시 복사) 확인하세요. 범위는 <code>RACK_SET_LEVEL_UP_OFFSET_MIN/MAX</code>, <code>RACK_SET_LEVEL_DN_OFFSET_MIN/MAX</code> 로 클램프 (승강 드라이브: SRM_Parameter.c 4912~4976). 같은 범위 상수가 랙 설정 검증(com_tml.c 3437~3457, 0이면 기본값으로 대체)과 스테이션 검증(3961~3981)에도 쓰입니다 — <b>랙 설정(RackConfig)에도 검증 코드가 있는데 런타임에서 읽는 곳은 없다는 점</b>이 혼동 포인트입니다.</div>
+
+<h2>2. Vexi → MCU : 값이 들어와서 저장되는 경로</h2>
+<div class="flow">Vexi (PC)
+   │  TML 0xA6 (TY_LIFT_DRIVE_SET)  — 승강 드라이브 파라미터
+   ▼
+com_tml.c : rxDataAnalysis (6326~6327 case TY_LIFT_DRIVE_SET) → rxLiftDriveParamterSet (5026~5165)
+   ① 게이트: m_St.SRM_Mode.Bit.Setup == 1 이어야 함. 아니면 nError=10 으로 응답  (5039, 5131)
+   ② 데이터는 pCom->Data[35..] 의 ParamLiftDriveSTR
+   ③ Data[0] & 0x80  → 전체 쓰기: Set_Lift_*() 로 항목별 검증/클램프 후 Save_Lift_Drive_Param(pSetParam)
+      아니면            → 부분 쓰기: 현재 m_ExtSEnv2.LiftDrive 를 복사해 nWriteParam 에 담고
+                          Data[1..4] 비트마스크가 켜진 항목만 Set_Lift_*_1() 로 덮어씀
+        · Set_Lift_LevelUpOffset_1(pSetParam, &nWriteParam)   ← Data[3] bit5
+        · Set_Lift_LevelDnOffset_1(pSetParam, &nWriteParam)   ← Data[3] bit6
+   ④ 응답(0xA6|0x80, [오류여부, 오류코드]) 송신
+   ⑤ Save_Lift_Drive_Param(): 외부 플래시 읽어 m_ExtSEnv2 갱신 → 값이 다르면 CRC 계산 후 ExtFlash_WriteData
+      (SRM_Parameter.c 4999~5021)  → 이후 모든 로직은 m_ExtSEnv2.LiftDrive.* 를 바로 읽음
+   ⑥ Update_Maintanance_SRM_Setting_Data()   (51861)
+
+조회: Vexi --0xA5--> rxLiftDriveParamterReq (5003) → ExtFlash 읽어 m_ExtSEnv2.LiftDrive 를 그대로 응답</div>
+<div class="warn"><span class="tag r">관찰(확인 필요)</span> 5124–5126 줄은 <code>pCom->Data[3] &amp; cbits[5]/[6]/[7]</code> 로 <code>LevelUp/LevelDn/Veriant_LT_Offset</code>을 처리하는데, 같은 <code>Data[3]</code>의 bit5/6/7은 바로 위(5112–5114)에서 <code>Maintanance_Position / DecelationRange_Mode / SoftLimit_Error</code> 처리에도 쓰입니다. 비트가 겹쳐 보입니다. 의도된 설계인지(Vexi 쪽이 항상 전체쓰기 <code>Data[0]&amp;0x80</code>를 쓰는지)는 <b>Vexi 프로토콜 문서나 실제 패킷 캡처로 확인</b>이 필요합니다 — 코드만으로는 판정할 수 없습니다. 스테이션별 값은 <code>TY_STATION_ENV_SET (0x99) → rxStationEnvSet</code> (3905~, 3961~3981) 에서 같은 방식으로 검증됩니다.</div>
+
+<h2>3. MCU 내부에서 값을 읽는 곳 (여기를 보면 전부 보인다)</h2>
+<table>
+<tr><th>용도</th><th>함수 / 줄</th><th>하는 일</th></tr>
+<tr><td><b>이동 목표 만들기 (MOVE 오더)</b></td><td><code>SRM_Fork_Work_Cmd</code> 46230~46320</td><td>셀: <code>Get_Cell_Position_Add_Offset()</code>로 정위치 → <code>OperationFlag &amp; 0x04</code>이면 오프셋 없음, 아니면 화물플래그에 따라 <code>+LevelUp</code>/<code>+LevelDn</code>. 이후 <code>ManualDrive.StartPos/EndPos</code> 범위 검사 (46310–46318)</td></tr>
+<tr><td><b>적재/이재 목표</b></td><td><code>SRM_Fork_Work_Cmd</code> 46326~, <code>SRM_Start_On</code> 46983~ (GET: <code>+LevelDnOffset</code>)</td><td>GET 도착 높이=하위치, PUT 도착 높이=상위치 (스테이션도 <code>StationSet[].Level*</code>)</td></tr>
+<tr><td><b>지금 상위치/하위치에 있나?</b> (피드백 비트)</td><td><code>Check_Travel_Hoist_Position_State</code> 14926~ (셀 15294~15365, 스테이션 15100~15170)</td><td>현재 승강 위치가 <code>LvPos + LevelUp + 셀보정 ± InPos_Offset(+Hysteresis)</code> 안이면 <code>m_St.PosFork1.Position1.Bit.LiftUp_Left/Right = 1</code>, <code>LvPos + LevelDn …</code> 안이면 <code>LiftDown_Left/Right = 1</code>. <b>이 비트가 지상반 0x30 응답으로 나갑니다.</b> 승강이 움직이는 중(<code>MoveFlag</code>)이면 전부 0</td></tr>
+<tr><td>포크 진출 중 상승/하강</td><td>RunMode <code>LOADING_FORK_OUT_PRE_LIFT</code> 60949~ / <code>UNLOADING_FORK_OUT_PRE_LIFT</code> 61740~</td><td>상대 이동: <code>현재 ± (LevelUp + |LevelDn|)</code> (06 문서)</td></tr>
+<tr><td>승강 가능 범위 / 소프트리밋 계산</td><td>24835~24932, 25417~25432, 26058~26073 등 (함수명은 해당 줄 위쪽 확인)</td><td><code>PosSeq_Y_* [첫 레벨] + LevelDn</code> ~ <code>PosSeq_Y_* [마지막 레벨] + LevelUp</code> — 즉 <b>상/하위치 오프셋이 승강 운전 가능 범위(소프트 한계)에도 포함</b>됨. 오프셋 값을 키우면 한계 판정도 같이 달라짐</td></tr>
+<tr><td>홈 위치 승강 목표</td><td>15401~15439, 16526~16532</td><td>홈이 스테이션이면 <code>StationSet[홈].LevelUp/Dn</code>, 아니면 <code>LiftDrive.LevelUp/Dn</code> 을 홈 승강값에 가산 (<code>GoodsFlag_Or_MoveHome</code>로 분기)</td></tr>
+<tr><td>위 판정의 변형군 (수십 곳)</td><td>11394/11473, 16179~16471, 25054~25788, 26164~26572, 26928~27457 …</td><td><code>LevelUpOffset|LevelDnOffset</code> 검색 결과는 <code>dev_SRM.c</code>만 <b>396줄</b>입니다. 같은 계산(정위치 ± 오프셋)을 <b>벤더/장비 변형별로 복제</b>한 구조입니다(04 하드코딩 검토). 신규 모드가 "기존 위치비트와 일치"하려면 이 계산식이 모두 <b>같은 식</b>(<code>정위치 + Up</code> / <code>정위치 − |Dn|</code>)을 쓴다는 점을 기준으로 삼으세요.</td></tr>
+<tr><td>스테이션 위치 판정 테이블</td><td><code>Check_Trav_Lift_Position_No_Site_N</code> (11828~, 12817~ …)</td><td><code>nLiftInPos_Upper1[0]= … + LevelUpOffset</code>, <code>[1] = … + LevelDnOffset</code> → 두 개 허용 대역을 만들어 위치번호(Bay/Level/Station) 판정에 사용 (03 문서)</td></tr>
+</table>
+<div class="note"><span class="tag">사실</span> <b>설정 가능 범위</b> (dev_SRM.h 1395–1399): <code>LevelUpOffset 20 ~ 255 mm</code>(unsigned 1바이트라 255가 상한), <code>LevelDnOffset −128 ~ −20 mm</code>. 즉 <b>상위치는 항상 +20 이상, 하위치는 항상 −20 이하</b>로 클램프되고(0이면 기본값 80/−30으로 대체되는 검증 경로도 있음), 코드 곳곳의 <code>+= LevelDnOffset</code> 와 <code>-= abs(LevelDnOffset)</code> 두 표기는 이 범위에서 결과가 같습니다. 정위치 자체를 "상위치 모드"에 쓰려면(오프셋 0) 이 파라미터로는 불가능 → <code>OperationFlag 0x04</code>(오프셋 미적용)를 써야 합니다.</div>
+<div class="note">검색 레시피: <code>Ctrl+H → C/C++ Search → "LevelUpOffset" (Field, References)</code>. 이 한 번의 검색이 위 표 전체를 만들어 줍니다. 읽기 전용 확인은 <code>rg "LevelUpOffset|LevelDnOffset" Core/Src</code>.</div>
+
+<h2>4. 기존 코드가 이미 가진 3가지 "상/하/정위치 이동" 패턴</h2>
+<table>
+<tr><th>패턴</th><th>호출 구조</th><th>목표</th><th>쓰는 법</th></tr>
+<tr><td><b>P1. MOVE 오더</b> (셀 이동, 큐 경유)</td><td>0x41 → <code>SRM_Fork_Work_Cmd</code> → <code>Store_Work_Data_Fix</code> → <code>RUN_SEQ_START</code> → … <code>TRAV_LIFT_MOVING</code></td><td>셀 정위치 ± Up/Dn (주행도 같이 이동)</td><td>화물 플래그/OperationFlag 로 상·하·정 선택</td></tr>
+<tr><td><b>P2. 보수위치/홈 이동</b></td><td><code>SRM_Move_Maintanence_Cmd</code> (45763) → <code>Store_Work_Data</code> 1건 + <code>Move_Maintanence_Flag=1</code> → <code>RUN_SEQ_START</code></td><td>파라미터에 저장된 절대 목표(<code>Maintenance_Pos</code>)</td><td><b>"파라미터에서 값 읽어 단일 이동"의 가장 짧은 템플릿</b></td></tr>
+<tr><td><b>P3. 포크 진출 중 승강</b></td><td>RunMode case에서 <code>Auto_Ctr_Lift(현재±(Up+|Dn|), LIFT_VEL_LIFT_AUTO_FORKOUT)</code> 직접 호출 → 다음 case에서 <code>check_inverter_In_position_reach</code></td><td>상대 이동</td><td>큐 없이 승강만 움직이는 가장 작은 단위</td></tr>
+</table>
+
+<h3>P2 템플릿 — SRM_Move_Maintanence_Cmd 의 뼈대 (읽기용 인용)</h3>
+<pre><span class="ln">45763 </span>INT08U SRM_Move_Maintanence_Cmd()
+{
+    <span class="cm">// 1) 파라미터 존재/범위 검증 (0이면 "미설정", ManualDrive 범위 밖이면 오류)</span>
+    if (m_ExtSEnv2.TravDrive.Maintenance_Pos == 0) nFlag = 5; ...
+    if (m_ExtSEnv2.LiftDrive.Maintenance_Pos == 0) nFlag = 7; ...
+    <span class="cm">// (범위: >= ManualDrive.StartPos && <= ManualDrive.EndPos)</span>
+
+    if (nFlag == 0) {
+        m_WorkCnt = 0;
+        Store_Work_Data(to_tpos, to_lpos, WORK_MOVE_ONLY, 0, 0, 0, 0, CMD_MOVE_STEP_RX, 0, 0, 0);
+        m_St.TargetFork1.Station/Bay/Level/Row = 0;
+        m_pgmEnv.Move_Maintanence_Flag = 1;
+        m_pgmEnv.SRM_RunMode = RUN_SEQ_START;     <span class="cm">// ★ 시퀀스 시작은 이 한 줄</span>
+    }
+    return nFlag;    <span class="cm">// 0=수락, 5~8=거부 사유 (com_tml.c rxCmdMoveMaintanence 가 응답에 실어줌)</span>
+}</pre>
+
+<h2>5. 설계 옵션 비교 — "큐냐 PDO냐"에 대한 정확한 답</h2>
+<div class="warn"><span class="tag r">주의</span> 질문의 "PDO에 직접 쓴다"는 선택지는 이 코드베이스에서 <b>사실상 제3의 길</b>입니다. 모든 위치 지령은 <code>Auto_Ctr_*</code>가 검증(Fault/Ready/<b>Referenced</b>, 범위, 소프트리밋, 속도 종류)하고 <code>Store_SRM_RxPDO*</code>가 속도·가감속·저크를 클램프한 뒤 10 ms 통신이 보냅니다. 이걸 우회해 <code>m_SRM_RxPDOQ</code>/<code>m_SRM_PO_Que_N</code>에 직접 쓰면 <b>벤더별 단위 변환(mpm→mm/s), 클램프, 원점 미설정 보호, 에러 코드 정리</b>를 모두 잃습니다.</div>
+<table>
+<tr><th></th><th>(A) 작업 큐 + 기존 이동 시퀀스</th><th>(B) 새 RunMode case에서 <code>Auto_Ctr_Lift</code> 직접</th><th>(C) PDO 구조체 직접 쓰기</th></tr>
+<tr><th>대표 선례</th><td>MOVE 오더, 보수위치(P2)</td><td>포크 진출 중 승강(P3)</td><td>없음 (권장 안 함)</td></tr>
+<tr><th>필요 개발량</th><td>작은 편: 목표값 계산 + <code>Store_Work_Data</code> + <code>RUN_SEQ_START</code></td><td>중간: 새 case 2~3개 + 완료판정 + 타임아웃 + 에러/종료 처리</td><td>큼: 위 전부를 직접</td></tr>
+<tr><th>얻는 것</th><td>브레이크 해제 확인·이동전/후 딜레이·안정화·정위치 최종판정·타임아웃·에러정지·<b>지상반 OrderStatus/Process 보고</b>·BKSRAM 정전복구를 거의 공짜로</td><td>주행 없이 <b>승강만</b> 깔끔히 왕복. 지상반 보고는 직접 <code>Save_ForkMove_OrderStatus</code> 등을 불러야 함</td><td>—</td></tr>
+<tr><th>잃는 것/주의</th><td>주행축도 같이 이동 대상이 됨(현재 위치를 목표로 주면 주행은 <code>NO_MOVEMNT</code>으로 정지 유지 — 이동 생략 판정 <code>Check_Trav_lift_In_Postion</code> 의 <code>DEF_POSITION_OFFSET</code> 이내여야)</td><td>브레이크 개방/폐쇄, 모터 정지 확인(<code>Motor_Brake_Release/Enable</code>), 인버터 연결 감시를 case에서 직접 챙겨야 함</td><td>안전장치 전부 직접</td></tr>
+<tr><th>추천 상황</th><td><b>"셀/스테이션 기준 상·정·하위치로 이동 + 지상반에 완료 보고"</b> 가 필요할 때 (대부분 이 경우)</td><td>"제자리에서 승강만 상↔하 반복(에이징/시험)" 같은 단순 반복</td><td>없음</td></tr>
+</table>
+<div class="good"><b>결론(권장)</b> — 요구가 <i>"Vexi 설정값(상/하위치)으로 승강을 움직이는 위치제어 모드"</i>라면:
+<ol>
+<li><b>목표 높이 계산은 기존 규칙 그대로 재사용</b>(레벨 정위치 + LevelUp/Dn). 새 계산식을 만들지 말 것 — 지상반 위치비트(<code>LiftUp_*/LiftDown_*</code>)와 <b>같은 식</b>이라야 "도착했는데 상위치 비트가 안 켜지는" 불일치가 안 생깁니다.</li>
+<li>가장 안전한 시작점: <b>(A) 큐 방식(MOVE 오더 + OperationFlag)</b>. 이미 상/정/하 3종이 구현돼 있어서 "새 모드"는 사실상 <b>"어느 조합을 반복해서 투입할지"를 정하는 상위 시퀀서</b>(= <code>SRM_Demo_Mode_*</code> 계열의 구조)가 됩니다.</li>
+<li>승강만 왕복하는 단순 시험이면 (B) — 단 P3처럼 case 2개(발행/완료판정)로 작게 유지하고, 종료 시 브레이크/플래그를 확실히 정리.</li>
+</ol></div>
+
+<h2>6. 머신런 상태는 어떻게 흐르나</h2>
+
+<h3>6-A. (A) 큐 방식 — 상위치 MOVE 1회</h3>
+<div class="flow">[상위 시퀀서(Demo/신규 모드)]  WorkCmdSTR 조립:
+        OrderCode = ORDER_CODE_MOVE
+        Fork[0].WorkNum = ++번호,  Fork[0].ToCell = {Station, Row, Bay, Level}
+        (정위치로 가려면 OperationFlag |= 0x04)
+   → CheckCmdCellPosition / Check_Order_Prohibit_Rack / Check_Order_Special_Rack   (사전검사)
+   → SRM_Fork_Work_Cmd(&cmd)
+        · 게이트: Auto모드 / 이전 작업 DOING 아님 (OrderStatus_Fork==DOING이면 거부)
+        · to_lpos = 정위치 + (GoodsFlag? LevelUp : LevelDn)      ← 상/하위치 선택 지점
+        · ManualDrive 범위 검사 → Store_Work_Data_Fix (WORK_MOVE_ONLY)
+        · Store_Fork_WorkStatus(…, WORK_STATUS_DOING, CMD_MOVE_STEP_RX)
+        · m_pgmEnv.SRM_RunMode = RUN_SEQ_START
+ ──────────────────────────── RunMode 흐름 ────────────────────────────
+ RUN_SEQ_START
+ → PREPARE_MOVE_0      (OrderProcess=MOVING 보고, Check_Trav_lift_In_Postion 으로 이동필요 판단,
+                        StartPos/Move_Dir 계산, 브레이크 개방 준비)
+ → PREPARE_MOVE_BRAKE_RELEASE_0/1  (브레이크 개방 확인, 3초×최대5회)
+ → MOVE_BEFORE_DELAY   (Read_DelayTime(DELAY_PREFORE_MOVE))
+ → START_MOVE_0        (Set_All_Profile_Scurve 로 예상시간 → Auto_Ctr_Travel / Auto_Ctr_Lift  ← ★여기서 PDO 지령 발행)
+ → START_MOVE_1        (Sub 스텝 초기화, 타임아웃 설정)
+ → TRAV_LIFT_MOVING    (Travel_Move_Process / Lift_Move_Process 서브스텝 0→1→10)
+ → [STABILZATION_TIME] (선택)
+ → TRAV_LIFT_AFTER_MOVE (이동 후 딜레이, 정위치 최종판정 Tolerance → +Hysteresis, OrderProcess=COMPLETE 보고)
+ → COMPLETE → STAND_BY (OrderStatus_Move = COMPLETE)
+ ──────────────────────────────────────────────────────────────────────
+ 상위 시퀀서는 m_St.ForkWork[0].OrderStatus_Move == WORK_STATUS_COMPLETE 를 폴링해 다음 단계로 진행</div>
+
+<h3>6-B. (B) 직접 방식 — 승강만 상↔하 왕복 (설계 스케치, 미적용)</h3>
+<div class="warn">아래는 <b>학습용 설계 스케치</b>입니다. <code>Core/**</code>에 적용하지 않았고, 컴파일 검증도 하지 않았습니다. 기존 패턴(P3)을 그대로 모사한 뼈대입니다.</div>
+<pre>// 새 RunMode (예시 이름, 값은 미사용 구간을 dev_SRM.h에서 확인 후 배정)
+//   RUN_SEQ_UPDN_MOVE_0 : 목표 계산 + Auto_Ctr_Lift 발행
+//   RUN_SEQ_UPDN_MOVE_1 : 도착/타임아웃/에러 감시
+//   RUN_SEQ_UPDN_MOVE_2 : 후처리(브레이크, 다음 목표 토글 또는 COMPLETE)
+
+case RUN_SEQ_UPDN_MOVE_0:
+    // 레벨 정위치: 현재 PosFork1.Level_No / Row 로 CellConfig_Left|Right.LvPos[Level-1] + Read_CellOffset_Bay_Lv() 보정
+    //   (기존 Check_Travel_Hoist_Position_State 15294~15365 과 같은 식을 써야 비트와 일치)
+    nBase = LvPos[nLv] + nReadOffset.Lift_Left;                 // 또는 Right
+    s_UpDn_Target = s_GoUp ? (nBase + m_ExtSEnv2.LiftDrive.LevelUpOffset)
+                           : (nBase + m_ExtSEnv2.LiftDrive.LevelDnOffset);
+    nErr = Auto_Ctr_Lift(s_UpDn_Target, LIFT_VEL_AUTO_L /* 또는 LIFT_VEL_LIFT_AUTO_FORKOUT */);
+    if (nErr) { save_error_code(ERROR1_INVERTER_HOIST, 4, nErr); RunMode = RUN_SEQ_ERROR_FORK_STOP; break; }
+    s_Over_Time = Get_OverTime_Auto(AUTO_TIMEOUT_MOVE_FORK_OUT_LIFT);
+    m_pgmEnv.SRM_RunTimer = m_pgmEnv.timer1ms;
+    RunMode = RUN_SEQ_UPDN_MOVE_1;
+    break;
+
+case RUN_SEQ_UPDN_MOVE_1:
+    if (getCalcTimer1ms(m_pgmEnv.SRM_RunTimer) >= s_Over_Time) { save_error_code(ERROR1_WORK_TIMEOUT, ...); RunMode = RUN_SEQ_ERROR_TRAV_LIFF_STOP; }
+    else if (Check_SRM_Error_State())                           { RunMode = RUN_SEQ_ERROR_TRAV_LIFF_STOP; }
+    else if (check_inverter_In_position_reach(INV_HOIST, s_UpDn_Target)) { RunTimer = now; RunMode = RUN_SEQ_UPDN_MOVE_2; }
+    break;</pre>
+<p><span class="tag r">주의</span> (B)에서 반드시 확인할 것: ① <code>Auto_Ctr_Lift</code>는 <code>Referenced</code>(원점 기준 완료)·<code>Ready</code> 상태가 아니면 <code>M_CTR_ERROR_*</code>를 반환 ② <code>ManualDrive.StartPos/EndPos</code>가 0이면 모든 목표를 거부 ③ <code>Move_Maintanence_Flag</code>가 켜져 있으면 소프트리밋 판정 함수가 바뀜(2560) ④ 이동이 끝나면 <code>Motor_Brake_Enable(INV_HOIST)</code> 정리(<code>BrakeOnDelayTime==0</code>일 때) ⑤ 에러 정지 경로(90~94)에서 반드시 빠져나오게.</p>
+
+<h2>7. 사용자 진행 코드(<code>SRM_PCE_Demo_Mode_1</code>) 읽는 법</h2>
+<p>67759~67900 — 머리 주석이 설계 의도를 그대로 적고 있습니다 (<span class="tag">사실</span>).</p>
+<div class="flow">트리거:  m_pgmEnv.Demo_Control == 1  (0x60 TY_CMD_DEMO_CONTROL → rxDemoControl 가 세팅하는 것으로 보임 <span class="tag o">추정</span>: rg "Demo_Control =" 로 확인)
+호출 조건: SRM_Demo_Run_Process() 가 ProjectNo == TEST_PCE 일 때만 SRM_PCE_Demo_Mode_1() 실행 (67922~67925)
+단계:   0(대기) → 10(MOVE 오더 조립·투입) → 11(OrderStatus_Move == COMPLETE 대기) → 12(3초 대기 후 다음 위치) → 10 … / 100(종료, Demo_Control=0)
+이동 위치: nDef_Move_Pos[4] = { Station1, (Row1,Bay8,Lv3), (Row1,Bay4,Lv1), Station1 }</div>
+<div class="warn"><span class="tag r">코드 리뷰 관찰</span> (원본 수정 아님, 참고용 — 확인은 직접 해보세요)
+<ol>
+<li><b>검사 순서</b>: <code>CheckCmdCellPosition / Check_Order_Prohibit_Rack / Check_Order_Special_Rack</code> 가 <code>ToCell</code> 을 채우는 <code>memcpy(…, nDef_Move_Pos[s_Move_Index])</code> <u>앞</u>에 있습니다(67822~67840). 검사 시점엔 <code>nDemoCmd</code>가 <code>memset 0</code> 상태 → 비어 있는 셀을 검사하게 됩니다. 비교: <code>SRM_Demo_Mode_1</code>은 셀을 먼저 채우고 검사.</li>
+<li><b>인덱스 범위</b>: 배열은 <code>nDef_Move_Pos[4]</code>(유효 0~3)인데 <code>++s_Move_Index; if (s_Move_Index &gt; 4) s_Move_Index = 0;</code>(67870~67874) → 값이 4가 되면 배열 밖 읽기. 의도는 <code>&gt;= 4</code>로 보임 <span class="tag o">추정</span>.</li>
+<li><b>상/정/하 선택</b>: 현재 코드에서 <code>OperationFlag</code>를 설정하지 않으므로 항상 "오프셋 적용" 쪽이고, 위·아래는 <b>화물 플래그</b>가 정합니다. 3종을 의도적으로 고르려면 <code>nDemoCmd.OperationFlag</code> 로 제어해야 합니다 (정위치 = <code>0x04</code>). <u>상위치/하위치를 화물 유무와 무관하게 강제로 고르는 비트는 현재 코드에 없음</u> — 이 부분이 신규 개발이 필요한 지점입니다.</li>
+<li><b><code>OperationFlag bit2</code> 의 부작용</b>: <code>Store_Work_Data_Fix</code>(45086–45091)에서 같은 비트가 <code>Rack_fork_obstruction = 1</code>도 세팅합니다. 결과: ⓐ <code>PREPARE_MOVE_0</code>에서 이미 정위치여도 <b>이동 생략 안 함</b>(59056~) ⓑ <code>AFTER_MOVE</code>에서 <b>최종 정위치 판정 없이 바로 COMPLETE</b>(59684~59690). 즉 정위치 모드는 최종 in-position 에러 검출을 건너뜁니다 — 의도된 것인지(랙-포크 간섭 회피 용도) 확인하세요.</li>
+<li><b>플래그 의미</b>: <code>GoodsFlag_Or_MoveHome</code>는 이름이 둘 다 담고 있습니다. 실제로는 "화물 있음(=1)" 쪽 해석이 코드 대부분에서 맞는데(<code>GET</code>시 1이면 <code>ERROR1_LOADED_GOODS</code>), 46335 주석은 "화물 없음"으로 되어 있어 주석-코드 불일치입니다. 또 STAND_BY 진입 시 주행/승강 인버터의 이 비트를 0으로 초기화합니다(58830–58831). 신규 모드에서 화물 플래그에 의존한다면 시험 중 실제 값을 <code>m_St.Inv_St[INV_FORK_1].Status1</code>로 직접 찍어서 확인하세요.</li>
+</ol></div>
+
+<h2>8. "따라갈 코드 목록" — 이 순서로 열면 된다</h2>
+<table>
+<tr><th>순서</th><th>열 곳 (F3 / Ctrl+Shift+R)</th><th>확인할 것</th></tr>
+<tr><td>1</td><td><code>rxLiftDriveParamterSet</code> (com_tml.c 5026)</td><td>Vexi → 값 저장 경로. Setup 모드 조건. 비트마스크 (2장 관찰)</td></tr>
+<tr><td>2</td><td><code>Set_Lift_LevelUpOffset[_1]</code> / <code>Set_Lift_LevelDnOffset[_1]</code> (SRM_Parameter.c 4912~4976)</td><td>범위 클램프 상수 <code>RACK_SET_LEVEL_UP/DN_OFFSET_MIN/MAX</code> 값</td></tr>
+<tr><td>3</td><td><code>Save_Lift_Drive_Param</code> (SRM_Parameter.c 4999) / <code>Default_Lift_Drive_Param_Init</code> (5031~, 기본값 5107–5108)</td><td>저장/기본값</td></tr>
+<tr><td>4</td><td><code>Ctrl+H → LevelUpOffset</code> (Field, References)</td><td>3장 표 전체</td></tr>
+<tr><td>5</td><td><code>SRM_Fork_Work_Cmd</code> MOVE 분기 (dev_SRM.c 46230~46320)</td><td>목표 산출 + 범위검사 + 오프셋 선택 분기</td></tr>
+<tr><td>6</td><td><code>Get_Cell_Position_Add_Offset</code> (45312) / <code>get_station_position</code> (45286)</td><td>정위치 산출 (오프셋 가산 전)</td></tr>
+<tr><td>7</td><td><code>Store_Work_Data_Fix</code> (45062)</td><td>큐 적재, <code>Rack_fork_obstruction</code> 세팅</td></tr>
+<tr><td>8</td><td><code>SRM_Machine_Run_Process</code> START(58873) → PREPARE_MOVE_0(58949) → START_MOVE_0(59233) → TRAV_LIFT_MOVING(59481) → AFTER_MOVE(59617)</td><td>06 문서 흐름의 실제 코드</td></tr>
+<tr><td>9</td><td><code>Auto_Ctr_Lift</code> (2492) → <code>Store_SRM_RxPDO_2</code> (878)</td><td>PDO로 나가는 최종 필드(Target/Speed/Acc/Dec/Jerk), 벤더 분기</td></tr>
+<tr><td>10</td><td><code>Lift_Move_Process</code> (55961) + <code>check_inverter_In_position_reach</code> (48176)</td><td>도착 판정과 서브스텝 0/1/10/90/100</td></tr>
+<tr><td>11</td><td><code>Check_Travel_Hoist_Position_State</code> (14926; 15294~15365)</td><td>상/하위치 도착 비트 계산</td></tr>
+<tr><td>12</td><td><code>LOADING_FORK_OUT_PRE_LIFT</code> (60949), <code>UNLOADING_FORK_OUT_PRE_LIFT</code> (61740)</td><td>직접 패턴(B)의 정답지</td></tr>
+<tr><td>13</td><td><code>SRM_Demo_Mode_1</code> (67086) / <code>SRM_PCE_Demo_Mode_1</code> (67759)</td><td>상위 시퀀서 패턴 (오더 조립 → 완료 폴링 → 다음)</td></tr>
+</table>
+
+<h2>9. 검증 계획 (실기 전에 값으로 확인하는 법)</h2>
+<ol>
+<li>Vexi에서 Setup 모드로 <code>LevelUpOffset=80, LevelDnOffset=-30</code> 설정 → 0xA5 재조회로 저장값 확인.</li>
+<li>디버거 Watch 또는 <code>Set_TestStatus(DEBUG_STR_n, 값)</code>(<code>m_TestStatus.St[]</code>)로 <code>m_WorkData[0].DrvData[INV_HOIST].TargetPos</code> 를 확인해 <b>"정위치 + 80" 값이 실제 목표인지</b> 확인.</li>
+<li>목표 도달 후 <code>m_St.PosFork1.Position1.Bit.LiftUp_*</code> 가 1이 되는지 확인 (불일치면 계산식이 두 곳에서 다르다는 뜻).</li>
+<li><code>m_ExtSEnv2.LiftDrive.InPos_Tolerance/Hysteresis</code>, <code>CtrParam.InPositon[INV_HOIST].RetryCount/RetryOffset</code> 를 바꿔 도착/재시도 동작 확인.</li>
+<li>인버터 연결 끊김 시험: 이동 중 <code>InvertorConnect=0</code> → <code>ERROR1_SEW_COM</code> 에러정지로 가는지.</li>
+</ol>
+
+<div class="nav"><a href="index.html">← 목차</a> | <a href="08_데이터카드_이름해독_검색레시피.html">08 사전/검색 →</a></div>
+</body></html>

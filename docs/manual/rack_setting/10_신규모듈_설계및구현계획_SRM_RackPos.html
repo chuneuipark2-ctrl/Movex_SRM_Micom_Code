@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>10. 신규 모듈(SRM_RackPos.c / .h) 상세 설계 및 구현 계획</title>
+<link rel="stylesheet" href="style.css"></head><body>
+<div class="nav">
+  <a href="09_신규아이디어_크로스체크_절대위치정렬방식.html">← 09. 신규 아이디어 크로스체크</a>
+  <span>10 / 10장</span>
+  <a href="index.html">전체 목차로 →</a>
+</div>
+
+<h1>10. 신규 모듈(<code>SRM_RackPos.c / .h</code>) 상세 설계 및 구현 계획</h1>
+<p class="meta">본 장은 원본(<code>Core/**</code>)을 건드리지 않고 수립한 <b>독립 모듈 작성 청사진(설계 계획서)</b>입니다. 승인 전까지 실제 소스 파일은 생성·수정하지 않았습니다.</p>
+
+<div class="note"><b>설계 목표 4원칙</b><br>
+1. <b>하드코딩 0%</b>: Vexi에서 넣은 <code>m_ExtSEnv0/1/2</code> 데이터만으로 오름차순 정렬 테이블과 판정 경계를 100% 자동 생성한다.<br>
+2. <b>기존 코드 비침습(Drop-in 호환)</b>: 기존 <code>dev_SRM.c</code>가 읽는 <code>m_St.PosFork1</code>과 <code>m_pgmEnv.PosSeq_*</code>를 동일하게 갱신해 나머지 6만 줄 코드를 수정하지 않는다.<br>
+3. <b>런타임 재초기화 지원</b>: 부팅 후 Vexi에서 셀(0x95)·스테이션(0x99)·오프셋(0x97)·승강파라미터(0xA6)를 바꾸면 재부팅 없이 즉시 테이블이 재구축된다.<br>
+4. <b>Shadow 검증 지원</b>: 기존 <code>Site_N</code> 함수를 끄지 않고 옆에서 동시에 돌려 결과가 다를 때만 디버그 카운터를 올리는 무위험 병행 검증 모드를 지원한다.</div>
+
+<h2>1. 파일 구성 및 모듈 경계</h2>
+<div class="flow">신규 추가 예정 파일 (기존 dev_SRM.c 비대화 방지):
+  ├─ Core/Inc/SRM_RackPos.h   : 공개 구조체, 에러 비트, API 5개 선언
+  └─ Core/Src/SRM_RackPos.c   : 정렬 빌더 + 자기검증 + 2-Stage 이진탐색·정위치 판정 엔진 (예상 약 450~600줄 → 기존 41.8KB 10벌 대체!)
+
+기존 코드와의 접점 (최종 연결 시 단 4줄):
+  1) main.c 부팅 초기화 끝          : RackPos_RebuildTable();
+  2) com_tml.c (0x95/0x97/0x99/0xA6): RackPos_RebuildTable(); (또는 RackPos_InvalidateOffsetCache();)
+  3) Check_Trav_Lift_Postion_State_Proc(): RackPos_Update(timer1ms);</div>
+
+<h2>2. 핵심 데이터 구조체 설계 (SRM_RackPos.h 스케치)</h2>
+<pre><span class="cm">/* 1) 오름차순 정렬된 1D 축 엔트리 — 인덱스 뺄셈 대신 원래 번호(no)를 직접 보유! */</span>
+typedef struct {
+    INT32S  pos_mm;         <span class="cm">/* 기준 절대좌표 (mm) */</span>
+    INT32S  bound_low_mm;   <span class="cm">/* 이 셀/단이 담당하는 하한 경계 (mm) */</span>
+    INT32S  bound_high_mm;  <span class="cm">/* 이 셀/단이 담당하는 상한 경계 (mm) */</span>
+    INT16U  no;             <span class="cm">/* 1-based 실제 번호 (Bay 1..256 또는 Level 1..128) */</span>
+} RackAxisEntry_t;
+
+<span class="cm">/* 2) 스테이션 2D 엔트리 — 좌/우 및 인랙/전용구역 자동 분류 포함 */</span>
+typedef enum {
+    ST_ZONE_OUTSIDE_RACK = 0,  <span class="cm">/* 랙 바깥 전용 칼럼: X만 맞으면 St_No 표시 (정위치 비트는 X&amp;Y 모두 필수) */</span>
+    ST_ZONE_IN_RACK      = 1   <span class="cm">/* 랙 내부(인랙/복층): X와 Y 창이 모두 맞을 때만 St_No 표시 */</span>
+} StZoneKind_t;
+
+typedef struct {
+    INT32S  trav_mm;        <span class="cm">/* 주행 절대좌표 */</span>
+    INT32S  lift_base_mm;   <span class="cm">/* 승강 기준 절대좌표 */</span>
+    INT32S  lift_up_mm;     <span class="cm">/* lift_base_mm + LevelUpOffset (상위치 정위치점) */</span>
+    INT32S  lift_dn_mm;     <span class="cm">/* lift_base_mm + LevelDnOffset (하위치 정위치점) */</span>
+    INT32S  x_zone_half_mm; <span class="cm">/* 주행 구역 반폭 (인접 눈금과의 반거리 또는 기본 마진) */</span>
+    INT16S  fork_depth_mm;  <span class="cm">/* 음수=Left, 양수=Right */</span>
+    INT08U  st_no;          <span class="cm">/* 1-based 원래 스테이션 번호 (1..50) */</span>
+    INT08U  side;           <span class="cm">/* 0=Left, 1=Right */</span>
+    INT08U  zone_kind;      <span class="cm">/* ST_ZONE_OUTSIDE_RACK / ST_ZONE_IN_RACK (자동 판별) */</span>
+} RackStationEntry_t;
+
+<span class="cm">/* 3) 모듈 전체 런타임 컨텍스트 (정적 할당, 동적 메모리 0, 약 7.5 KB SRAM) */</span>
+typedef struct {
+    INT08U              valid;                      <span class="cm">/* 빌드 및 자기검증 통과 여부 */</span>
+    INT16U              build_err_flags;            <span class="cm">/* 역전·중복·범위초과 진단 비트 */</span>
+    INT16U              bay_cnt[2];                 <span class="cm">/* [0]=Left, [1]=Right */</span>
+    INT16U              lv_cnt[2];
+    RackAxisEntry_t     bay[2][MAX_BAY_COUNT];      <span class="cm">/* 오름차순 정렬 완료 */</span>
+    RackAxisEntry_t     lv[2][MAX_LEVEL_COUNT];     <span class="cm">/* 오름차순 정렬 완료 */</span>
+    INT08U              st_cnt[2];                  <span class="cm">/* 좌/우 스테이션 개수 */</span>
+    RackStationEntry_t  st[2][MAX_STATION_COUNT];   <span class="cm">/* trav_mm → lift_base_mm 오름차순 정렬 */</span>
+
+    <span class="cm">/* SPI Flash CellOffset 1-셀 캐시 */</span>
+    INT08U              cache_valid;
+    INT16U              cache_bay;
+    INT08U              cache_lv;
+    CellOffsetSTR       cache_ofs;
+} RackPosCtx_t;</pre>
+
+<h2>3. 핵심 알고리즘 설계</h2>
+
+<h3>3-1. 초기화 &amp; 오름차순 정렬 빌더 — <code>RackPos_RebuildTable()</code></h3>
+<div class="flow">[Step 1] 원본 읽기 검증
+   · RackConfig.BayCount(1..256), LvCount(1..128) 확인 (※ 스테이션 0개여도 랙 테이블은 정상 생성!)
+
+[Step 2] 좌/우 Bay[], Lv[] 적재 및 정렬(Insertion Sort — 이미 거의 정렬된 데이터에 O(N) 최적!)
+   · bay[side][i] = { pos_mm = CellConfig.BayPos[i], no = i + 1 }
+   · pos_mm 오름차순 정렬 (만약 입력이 역순이어도 정렬 후 원래 no 가 보존되고, 역순 경고 비트 기록)
+   · 경계 미리 계산(Pre-compute → 주기마다 나눗셈 불필요!):
+       - Bay 경계: bound_high[i] = (bay[i].pos_mm + bay[i+1].pos_mm) / 2, bound_low[i+1] = bound_high[i] + 1
+       - Lv  경계: bound_high[i] = ((lv[i].pos_mm + UpOfs) + (lv[i+1].pos_mm + DnOfs)) / 2  (09장 비대칭 보정!)
+       - 양 끝단 : 첫 원소 bound_low = ManualDrive.StartPos - 200, 끝 원소 bound_high = ManualDrive.EndPos + 200
+
+[Step 3] 스테이션 분리 적재 · 정렬 · 인랙 여부 자동 판별
+   · i = 0 .. TotalUseCnt-1 중 Type != STATION_NOT_USE 인 항목만 추출
+   · side = (ForkDepth &lt; 0) ? LEFT : RIGHT,  st_no = i + 1 (★ 원래 번호 보존!)
+   · (trav_mm, lift_base_mm) 기준 오름차순 정렬
+   · 해당 side 의 bay[] 중 |st.trav_mm - bay[k].pos_mm| &lt; min_half_pitch 인 항목이 존재하면
+       zone_kind = ST_ZONE_IN_RACK,  없으면 ST_ZONE_OUTSIDE_RACK 자동 설정!
+
+[Step 4] 자기검증(Self-Check)
+   · 인접 Bay 간격 &lt;= 2 * Trav_Tolerance 이면 에러 플래그 (정위치 대역 겹침 경고)
+   · lv[i].pos_mm + UpOfs + Lift_Tol &gt;= lv[i+1].pos_mm + DnOfs - Lift_Tol 이면 에러 플래그 (상·하위치 겹침 경고)
+   · 하위 호환을 위해 기존 Create_Reference_Position() 도 함께 호출해 m_pgmEnv.PosSeq_* 유지</div>
+
+<h3>3-2. 런타임 2-Stage 판정 — <code>RackPos_Update()</code> (매 10ms, 연산시간 &lt; 5 µs)</h3>
+<div class="flow">입력: trav = Inv_St[TRAVEL].Current_Pos, lift = Inv_St[HOIST].Current_Pos
+      side = (Move_PosFlag 가 RIGHT 계열이면 RIGHT, 아니면 LEFT)
+
+[Stage 1: 번호 판정 — O(log N) 이진탐색, 나눗셈 0회]
+  1) 범위 이탈 검사: trav 가 [StartPos-200, EndPos+200] 밖이면 St=0, Bay=0, Lv=0, Row=0 리턴
+  2) Bay 후보 탐색 : bay[side][] 에서 bound_low &lt;= trav &lt;= bound_high 인 원소 이진탐색 → cand_bay = entry.no
+  3) Lv  후보 탐색 : lv[side][]  에서 bound_low &lt;= lift &lt;= bound_high 인 원소 이진탐색 → cand_lv  = entry.no
+  4) Station 매칭  : st[side][] 순회(또는 이진탐색)
+       · |trav - st.trav_mm| &lt;= st.x_zone_half_mm 인 후보들 중:
+           - zone_kind == ST_ZONE_IN_RACK 이면 lift 가 [lift_dn_mm - margin, lift_up_mm + margin] 안일 때만 매칭!
+           - zone_kind == ST_ZONE_OUTSIDE_RACK 이면 매칭! (같은 X에 복층 스테이션이 여러 개면 |lift - lift_base_mm| 최소인 것 선택)
+  5) 출력 조합:
+       · 매칭된 스테이션 있음 → St_No = st.st_no
+           (keep_rack_at_station 옵션==0 이면 Bay=0, Lv=0, Row=0 / ==1 이면 cand_bay, cand_lv 유지)
+       · 매칭된 스테이션 없음 → St_No = 0, Bay_No = cand_bay, Level_No = cand_lv, Row_ID 설정
+
+[Stage 2: 정위치 비트 확정 — 절대좌표 + 캐시된 CellOffset + 대칭 히스테리시스]
+  1) St_No &gt; 0 일 때:
+       · 대상 st 엔트리의 trav_mm, lift_up_mm, lift_dn_mm 에 대해
+         MoveFlag==0 조건 하에 ±Tol (유지 시 ±(Tol+Hys)) 비교 → Trav_Left/Right, LiftUp_*, LiftDown_* 갱신
+  2) St_No == 0 &amp;&amp; Bay_No &gt; 0 &amp;&amp; Level_No &gt; 0 일 때:
+       · (Bay_No != cache_bay || Level_No != cache_lv || !cache_valid) 일 때만 Read_CellOffset_Bay_Lv() 1회 호출!
+       · 좌측 목표 = CellConfig_Left.BayPos[Bay-1] + cache_ofs.Trav_Left (승강 Up/Dn 동일)
+       · 우측 목표 = CellConfig_Right.BayPos[Bay-1] + cache_ofs.Trav_Right (승강 Up/Dn 동일)
+       · 좌/우 독립적으로 대칭 히스테리시스 비교 → Position1.Bit.* 6개 비트 확정!</div>
+
+<h2>4. 단계별 개발 및 검증 로드맵 (실기 사고 0% 전략)</h2>
+<table>
+<tr><th>단계</th><th>할 일</th><th>성공 기준 (Gate)</th></tr>
+<tr><td><b>Phase 1</b><br>독립 모듈 작성 &amp;<br>PC 단위 테스트</td><td>· <code>SRM_RackPos.h / .c</code> 작성 (STM32 레지스터 의존성 0% 순수 C로 작성하여 VS / GCC 콘솔에서도 그대로 컴파일되게 설계!)<br>· 가상의 현장 데이터 5종(일반랙, 돌출스테이션, 인랙스테이션 Site_13형, 복층스테이션 Site_17형, 오토티칭 오프셋 포함)을 넣고 전 구간(0 ~ 50,000mm, 1mm 단위 스윕) 시뮬레이션</td><td>· 인랙 스테이션 뒤쪽 Bay 밀림 0건<br>· 복층 스테이션 전환 정확도 100%<br>· 경계 사각지대(Dead-zone) 0mm</td></tr>
+<tr><td><b>Phase 2</b><br>펌웨어 Shadow 모드<br>(병행 비교)</td><td>· <code>m_St.PosFork1</code>은 기존 <code>Site_N</code> 함수가 그대로 쓰게 두고, 옆에서 <code>RackPos_Update_Shadow(&amp;shadow_out)</code>만 호출해 기존 값과 비교<br>· 불일치 발생 시 <code>m_TestStatus.St[]</code> 디버그 슬롯에 당시 <code>(trav, lift, 기존값, 신규값)</code> 기록</td><td>· 데모 운전 및 수동 전 구간 주행 중 의도하지 않은 불일치 0건 확인 (기존 코드의 버그 구간만 차이로 잡히는지 확인)</td></tr>
+<tr><td><b>Phase 3</b><br>신규 프로젝트 전환<br>(<code>TEST_PCE</code> 등)</td><td>· <code>Check_Trav_Lift_Postion_State_Proc()</code>에서 신규 프로젝트(또는 옵션 플래그 ON)일 때 <code>s_fpPosition = RackPos_Update_Entry</code> 연결<br>· Vexi에서 셀/스테이션 좌표 변경 후 재부팅 없이 즉시 반영되는지 확인</td><td>· 지상반 0x30 위치 보고, 포크 인터록, 수동 스텝 이동, MOVE/GET/PUT 전 동작 정상</td></tr>
+<tr><td><b>Phase 4</b><br>레거시 정리 (선택)</td><td>· 검증 완료 후 신규 출하 장비부터 단일 엔진으로 통일, 약 40KB Flash 공간 회수</td><td>· 앱 Flash 여유율 72% → 76%+ 확보</td></tr>
+</table>
+
+<h2>5. 구현 시작 전 결정할 설계 파라미터 3가지</h2>
+<ol>
+<li><b>전용 스테이션 vs 인랙 스테이션 자동 판별 임계치</b>: 기본값으로 <code>최소 베이 간격의 절반(min_pitch / 2)</code>(보통 300~500mm)을 쓰면 적당한지, 아니면 스테이션 구역 폭 상수(예: <code>±300mm</code>)로 고정할지.</li>
+<li><b>스테이션 위에서 <code>Bay_No / Level_No</code> 표시 정책</b>: 기본은 <code>0</code>으로 비우고(지상반 표준), 필요 시 1비트 옵션으로 인접 Bay/Lv 유지를 선택할지.</li>
+<li><b>파일 위치 및 네이밍</b>: <code>Core/Src/SRM_RackPos.c</code> + <code>Core/Inc/SRM_RackPos.h</code> (또는 프로토타입 먼저 <code>_study/</code>나 PC 콘솔에서 검증 후 이식할지).</li>
+</ol>
+
+<div class="nav">
+  <a href="09_신규아이디어_크로스체크_절대위치정렬방식.html">← 09. 신규 아이디어 크로스체크</a>
+  <span>10 / 10장</span>
+  <a href="index.html">전체 목차로 →</a>
+</div>
+</body></html>
