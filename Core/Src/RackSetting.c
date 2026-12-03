@@ -628,8 +628,8 @@ INT08U RackSetting_StepLevel(INT08U side, INT08U forward, INT32S cur_level_pos, 
 // [판정 기준]
 //   주행 점유 구간 = 저장한 주행 시작 ~ 주행 끝  (작은 값 ~ 큰 값)
 //   승강 점유 구간 = 저장한 승강 시작 ~ 승강 끝  (작은 값 ~ 큰 값)
-//   베이/레벨 공통 : 칸 범위 = 그 칸의 Vexi 위치 +- 간격/2.
-//                   간격 = 바로 다음 칸 위치 - 이 칸 위치 (칸마다 자기 간격, 좌/우 따로), 맨 마지막 칸은 이 칸 - 바로 앞 칸.
+//   베이/레벨 공통 : 칸 경계 = 이웃한 두 칸 Vexi 위치의 한가운데 (좌/우 따로). 공백/겹침 없음.
+//                   맨 앞 칸 바깥 끝 = 위치 - (다음 칸까지 거리)/2, 맨 뒤 칸 바깥 끝 = 위치 + (앞 칸까지 거리)/2.
 //                   칸 범위가 스테이션 구간과 겹치면 침범, 딱 닿기만 하면 침범 아님(경고 로그).
 //   베이와 레벨이 모두 침범인 칸 = 스테이션이 차지한 칸 = 건너뜀
 //
@@ -697,37 +697,39 @@ static INT08U Sdim_Gate(void)
 }
 
 // 칸(베이 또는 레벨)과 스테이션 구간(st_lo ~ st_hi)의 관계
-//   칸 범위 = 그 칸의 Vexi 위치 +- 간격/2
-//     간격 = 바로 다음 칸 위치 - 이 칸 위치 (칸마다 자기 간격을 씀, 좌/우 따로)
-//            맨 마지막 칸은 다음 칸이 없으므로 이 칸 위치 - 바로 앞 칸 위치
+//   칸 범위 = 이웃한 두 칸 위치의 한가운데가 경계 (예: 1000 / 2100 / 3100 -> 경계 1550, 2600). 공백도 겹침도 없다.
+//     맨 앞 칸의 바깥쪽 끝 = 위치 - (다음 칸까지 거리)/2, 맨 뒤 칸의 바깥쪽 끝 = 위치 + (앞 칸까지 거리)/2  (좌/우 따로)
 //   반환 : 0 = 안 겹침, 1 = 겹침(침범), 2 = 딱 닿기만 함 (침범 아님, 경고 대상)
 //   소수(.5)가 안 생기게 모든 값을 2배로 놓고 비교한다.
 //   칸이 1개뿐이거나 간격이 0이라 못 구하면 칸 위치(점)가 구간 안에 있을 때만 겹침으로 본다 (예전 방식).
 //   pos : 그 쪽(좌/우)의 칸 위치 배열(0-based), count : 칸 수, idx : 볼 칸(0-based)
 static INT08U Cell_Relation(const INT32S* pos, INT16U count, INT16U idx, INT32S st_lo, INT32S st_hi)
 {
-	INT32S pitch;
-	INT32S pos2, cell_lo2, cell_hi2, st_lo2, st_hi2;
+	INT32S pos2, cell_lo2, cell_hi2, st_lo2, st_hi2, tmp;
 
 	if(idx >= count)
 		return 0;
 
-	pitch = 0;
+	pos2 = 2 * pos[idx];
+	cell_lo2 = pos2;
+	cell_hi2 = pos2;
 	if(count >= 2)
 	{
-		if((idx + 1) < count)
-			pitch = Abs_Diff(pos[idx + 1], pos[idx]);
-		else
-			pitch = Abs_Diff(pos[idx], pos[idx - 1]);
+		// 칸 경계 = 이웃한 두 칸 위치의 한가운데 (2배 좌표라 합이 곧 경계).
+		// 맨 앞 칸의 바깥쪽 끝 = 위치 - (다음 칸까지 거리)/2, 맨 뒤 칸의 바깥쪽 끝 = 위치 + (앞 칸까지 거리)/2
+		cell_lo2 = (idx > 0) ? (pos[idx - 1] + pos[idx]) : (3 * pos[idx] - pos[idx + 1]);
+		cell_hi2 = ((idx + 1) < count) ? (pos[idx] + pos[idx + 1]) : (3 * pos[idx] - pos[idx - 1]);
+		if(cell_lo2 > cell_hi2)
+		{
+			tmp = cell_lo2;
+			cell_lo2 = cell_hi2;
+			cell_hi2 = tmp;
+		}
 	}
-
-	pos2 = 2 * pos[idx];
-	cell_lo2 = pos2 - pitch;
-	cell_hi2 = pos2 + pitch;
 	st_lo2 = 2 * st_lo;
 	st_hi2 = 2 * st_hi;
 
-	if(pitch == 0)
+	if(cell_lo2 == cell_hi2)
 		return ((pos2 >= st_lo2) && (pos2 <= st_hi2)) ? 1 : 0;
 
 	if((st_lo2 < cell_hi2) && (st_hi2 > cell_lo2))
@@ -770,8 +772,8 @@ static void Sdim_BuildRange(void)
 		if((Sdim[i].TravStart == 0) && (Sdim[i].TravEnd == 0) && (Sdim[i].LiftStart == 0) && (Sdim[i].LiftEnd == 0))
 			continue;		// 저장된 값 없음 = 점유 없음
 
-		// 두 축 모두 시작과 끝이 달라야 점유로 인정 (한 축만 저장했거나 같은 위치에서 두 번 저장한 경우)
-		if((Sdim[i].TravStart == Sdim[i].TravEnd) || (Sdim[i].LiftStart == Sdim[i].LiftEnd))
+		// 두 축 모두 저장돼 있어야 점유로 인정 (한 축만 저장했으면 무시). 시작 == 끝 은 한 점(칸 하나)으로 인정
+		if(((Sdim[i].TravStart == 0) && (Sdim[i].TravEnd == 0)) || ((Sdim[i].LiftStart == 0) && (Sdim[i].LiftEnd == 0)))
 		{
 #if RACKSETTING_LOG
 			printf("[RackSetting] WARNING: St%d start/end incomplete (trav %ld~%ld, lift %ld~%ld). Footprint ignored.\r\n",
@@ -900,6 +902,106 @@ static void Sdim_Save(void)
 	Sdim_BuildRange();
 }
 
+///---------------------------------------------
+/// 시험(SIM) 환경 : DEBUG 창에 값을 못 쓰는 상황에서, 값을 쓴 것처럼 점유 값을 코드 표로 넣는다
+///---------------------------------------------
+//   RACKSETTING_SIM_FOOTPRINT = 1 이고 프로젝트 번호가 A00002(MOVEX_RND, 청라 쇼룸)일 때만 동작한다.
+//   - 플래시에 저장된 점유 값은 무시하고 아래 표 값만 쓴다 (표에 없는 스테이션은 점유 없음).
+//   - 플래시에는 아무것도 쓰지 않는다 (표 값이 저장되지 않게 DEBUG 창 점유 입력은 막는다).
+//   - 끄려면 0 으로. 다른 프로젝트에서는 1 이어도 동작하지 않는다.
+#ifndef RACKSETTING_SIM_FOOTPRINT
+#define RACKSETTING_SIM_FOOTPRINT		1
+#endif
+
+#if RACKSETTING_SIM_FOOTPRINT
+typedef struct
+{
+	INT08U St;			// 스테이션 번호 (1-based)
+	INT08U Side;		// 기대하는 쪽 (LEFT / RIGHT). Vexi 포크 부호와 다르면 경고 로그 (값은 바꾸지 않음)
+	INT32S TravStart, TravEnd;	// 주행 점유 구간(mm)
+	INT32S LiftStart, LiftEnd;	// 승강 점유 구간(mm)
+} SimFootprint_t;
+
+// 청라 쇼룸 (A00002) : 스테이션 정위치 +- 300mm
+//   St1 : 좌측, 주행 1000 / 승강 1000 (1베이와 겹치지 않음)
+//   St2 : 좌측, 랙 맨 끝 쪽 주행 약 26700  (승강 값은 확인 전이라 St1 과 같은 1000 으로 가정)
+//   St3 : 우측, St2 와 같은 위치
+static const SimFootprint_t SimTbl[] =
+{
+	{ 1, LEFT,  1000 - 300,  1000 + 300, 1000 - 300, 1000 + 300 },
+	{ 2, LEFT,  26700 - 300, 26700 + 300, 1000 - 300, 1000 + 300 },
+	{ 3, RIGHT, 26700 - 300, 26700 + 300, 1000 - 300, 1000 + 300 },
+};
+
+static INT08U Sim_Active = 0;		// 1 = 시험 점유 값 적용 중
+
+static void Sim_Apply(void)
+{
+	INT08U k, n;
+	INT08U side;
+
+	Sim_Active = 0;
+	if(checkFusingString((INT08U*)m_ExtSEnv.mDevice.ProjectID.ProjectNo, (INT08U*)MOVEX_RND, 6) != 0)
+		return;		// A00002 가 아니면 동작 안 함
+	if(!Rack.Ready)
+		return;
+
+	Sim_Active = 1;
+	memset(Sdim, 0, sizeof(Sdim));		// 플래시 값은 무시
+	for(k=0; k<(sizeof(SimTbl)/sizeof(SimTbl[0])); k++)
+	{
+		n = SimTbl[k].St;
+		if((n == 0) || (n > Rack.Station_Count) || (Rack.st[n - 1].Type == STATION_NOT_USE))
+		{
+#if RACKSETTING_LOG
+			printf("[RackSetting] SIM: St%d is not a Vexi station. Skipped.\r\n", n);
+#endif
+			continue;
+		}
+		Sdim[n - 1].TravStart = SimTbl[k].TravStart;
+		Sdim[n - 1].TravEnd = SimTbl[k].TravEnd;
+		Sdim[n - 1].LiftStart = SimTbl[k].LiftStart;
+		Sdim[n - 1].LiftEnd = SimTbl[k].LiftEnd;
+		side = (Rack.st[n - 1].ForkDepth < 0) ? LEFT : RIGHT;
+#if RACKSETTING_LOG
+		printf("[RackSetting] SIM: St%d trav %ld~%ld lift %ld~%ld applied. Vexi side=%s\r\n", n,
+			(long)SimTbl[k].TravStart, (long)SimTbl[k].TravEnd, (long)SimTbl[k].LiftStart, (long)SimTbl[k].LiftEnd,
+			(side == LEFT) ? "Left" : "Right");
+		if(side != SimTbl[k].Side)
+			printf("[RackSetting] SIM: WARNING St%d expected %s but Vexi fork sign says %s.\r\n", n,
+				(SimTbl[k].Side == LEFT) ? "Left" : "Right", (side == LEFT) ? "Left" : "Right");
+#endif
+	}
+}
+
+// 점유 값 적용 후 막힌 칸 개수를 한 번 출력 (좌/우)
+static void Sim_Report(void)
+{
+#if RACKSETTING_LOG
+	INT16U b, l;
+	INT16U cnt[2];
+	INT08U s;
+
+	if(!Sim_Active || !Rack.Ready)
+		return;
+	for(s=LEFT; s<=RIGHT; s++)
+	{
+		cnt[s] = 0;
+		for(b=1; b<=Rack.Bay_Count; b++)
+		{
+			for(l=1; l<=Rack.Level_Count; l++)
+			{
+				if(Is_Station_Blocked(s, b, (INT08U)l))
+					cnt[s]++;
+			}
+		}
+	}
+	printf("[RackSetting] SIM: blocked cells Left=%u Right=%u (bay %u x level %u)\r\n",
+		(unsigned)cnt[LEFT], (unsigned)cnt[RIGHT], (unsigned)Rack.Bay_Count, (unsigned)Rack.Level_Count);
+#endif
+}
+#endif
+
 // 외부 호출: RackSetting_InitAll() 대신 이 함수를 호출 (부팅, 0x95, 0x99 수신 후)
 //   Vexi 복사본을 다시 만든 뒤 저장된 점유 값을 읽어 점유 구간을 다시 계산한다.
 //   반환값은 RackSetting_InitAll() 결과 (점유 값 읽기 실패는 반환값에 영향 없음, 점유 없음으로 동작)
@@ -911,7 +1013,13 @@ INT08U RackSetting_InitFull(void)
 	r = RackSetting_InitAll();
 
 	Sdim_LoadFlash();
+#if RACKSETTING_SIM_FOOTPRINT
+	Sim_Apply();		// A00002 시험 : 플래시 값 대신 코드 표 값을 적용
+#endif
 	Sdim_BuildRange();
+#if RACKSETTING_SIM_FOOTPRINT
+	Sim_Report();
+#endif
 	return r;
 }
 
@@ -943,6 +1051,17 @@ INT08U RackSetting_FuncCtrl(INT08U index, INT32S value)
 		{
 			if(!Sdim_Gate())
 				return 0;
+
+#if RACKSETTING_SIM_FOOTPRINT
+			if(Sim_Active)
+			{
+				// 시험 값이 플래시에 저장되지 않도록 DEBUG 창 점유 입력은 막는다
+#if RACKSETTING_LOG
+				printf("[RackSetting] SIM mode: DEBUG footprint input disabled.\r\n");
+#endif
+				return 1;
+			}
+#endif
 
 			n = (INT08U)(value - SDIM_CODE_SELECT);
 			if((n > m_ExtSEnv1.StationEnv.TotalUseCnt) ||
@@ -1056,14 +1175,9 @@ INT08U RackSetting_FuncCtrl(INT08U index, INT32S value)
 			printf("[RackSetting] ALARM: St%d end val=%ld invalid (1~%d). Ignored.\r\n", Sdim_Mode, (long)value, SDIM_POS_MAX_MM);
 #endif
 		}
-		else if(Sdim_Start == value)
-		{
-#if RACKSETTING_LOG
-			printf("[RackSetting] ALARM: St%d start and end are the same (%ld). Ignored.\r\n", Sdim_Mode, (long)value);
-#endif
-		}
 		else
 		{
+			// 시작 == 끝 이면 "한 점"이 속한 칸 하나만 막는다 (칸 하나짜리 스테이션)
 			lo = (Sdim_Start < value) ? Sdim_Start : value;
 			hi = (Sdim_Start < value) ? value : Sdim_Start;
 			if(Sdim_Axis == SDIM_AXIS_TRAV)
