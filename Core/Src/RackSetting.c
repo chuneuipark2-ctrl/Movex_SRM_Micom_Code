@@ -18,6 +18,13 @@
 #include "FlashSST26.h"		// ExtFlash_ReadData / ExtFlash_WriteData
 
 
+// 이 파일의 로그(printf, UART4 = MCU 디버그 포트) 켜기/끄기. 1 = 켬, 0 = 끔
+//   기존 DEBUG_MSG 는 TEST_DESK_MODE_FLAG(사무실 테스트, 위치 시뮬레이션 포함) 안에서만 켜지므로
+//   현장 동작 모드에서도 로그를 보려고 별도 스위치로 분리했다.
+#ifndef RACKSETTING_LOG
+#define RACKSETTING_LOG			1
+#endif
+
 #define MAX_BAY_NODE           (MAX_BAY_COUNT + MAX_STATION_COUNT)    //306
 #define MAX_LEVEL_NODE         (MAX_LEVEL_COUNT + MAX_STATION_COUNT)  //178
 
@@ -45,6 +52,10 @@ enum
 	ERR_OVERFLOW,		// 정렬 배열 최대 개수 초과
 };
 
+
+// dev_SRM.h 의 RS_KIND_* 와 값이 같아야 함 (다르면 컴파일 에러)
+typedef char RsKindValueCheck[((KIND_NONE == RS_KIND_NONE) && (KIND_BAY == RS_KIND_BAY) &&
+							   (KIND_LEVEL == RS_KIND_LEVEL) && (KIND_STATION == RS_KIND_STATION)) ? 1 : -1];
 
 //포지션 정보를 확이하기 위한 구조체
 typedef struct
@@ -446,100 +457,143 @@ INT08U RackSetting_Locate(INT08U side, INT32S cur_bay_pos, INT32S cur_level_pos,
 	return 1;
 }
 
-// 수동 주행(베이 이동): 지금 레벨 칸 기준으로 금지랙이 아닌 다음/이전 베이를 찾음
+// 수동 이동 후보 하나를 검사해서, 진행 방향에서 가장 가까운 후보를 기억한다 (StepBay / StepLevel 공용)
+static void Step_Pick(INT08U forward, INT32S cur, INT32S margin, INT32S pos, INT16U id, INT08U kind,
+					  INT08U* found, INT32S* best_pos, INT16U* best_id, INT08U* best_kind)
+{
+	if(forward)
+	{
+		if(pos < (cur + margin))
+			return;
+		if(*found && (pos >= *best_pos))
+			return;
+	}
+	else
+	{
+		if(pos > (cur - margin))
+			return;
+		if(*found && (pos <= *best_pos))
+			return;
+	}
+	*found = 1;
+	*best_pos = pos;
+	*best_id = id;
+	*best_kind = kind;
+}
+
+// 수동 주행(베이 이동): 지금 레벨 칸 기준으로 다음/이전에 설 위치를 찾음
+//   서는 곳 : 막히지 않은 베이, 스테이션 정위치(항상), 수동 주행 시작/끝 위치 (기존 Create_Reference_Position 의 주행 순서와 같음)
+//             막힌 베이(금지랙 + 스테이션 점유)만 건너뜀.
+//   시작/끝 위치는 Vexi 에서 설정한 값이고, 두 값이 모두 0이 아닐 때만 서는 곳에 넣는다.
+//             범위를 벗어난 명령의 알람은 기존 로직(수동 이동 명령 처리부)이 그대로 판단한다. 여기서는 건드리지 않음.
 //   forward : 1 = 위치가 커지는 방향, 0 = 작아지는 방향
-//   margin  : 이미 도착한 것으로 보는 거리 (이 거리 안의 베이는 건너뜀)
+//   margin  : 이미 도착한 것으로 보는 거리 (이 거리 안의 위치는 건너뜀)
 //   level_no: 지금 있는 레벨 번호 (금지랙 검사용)
-// 반환 : 1 = 찾음 (target_pos, target_bay 에 결과), 0 = 없음 (맨 끝이거나 준비 안 됨)
+// 반환 : 1 = 찾음, 0 = 없음 (맨 끝이거나 준비 안 됨)
+//   target_pos  : 이동할 주행 위치(mm)
+//   target_id   : 베이면 베이 번호, 스테이션이면 St_No, 시작/끝 위치면 0
+//   target_kind : KIND_BAY / KIND_STATION / KIND_NONE(= 수동 시작/끝 위치)  (필요 없으면 NULL)
 INT08U RackSetting_StepBay(INT08U side, INT08U forward, INT32S cur_bay_pos, INT32S margin,
-						   INT08U level_no, INT32S* target_pos, INT16U* target_bay)
+						   INT08U level_no, INT32S* target_pos, INT16U* target_id, INT08U* target_kind)
 {
 	INT16U i;
 	INT16U n;
 	const RS_Node_t* a;
+	INT08U found = 0;
+	INT32S best_pos = 0;
+	INT16U best_id = 0;
+	INT08U best_kind = KIND_NONE;
+
 	if(!Rack.Ready || !RackExt.Ready)
 		return 0;
 	side &= 1;
 	a = Rack.Alignment_Bay[side];
 	n = Rack.BayNode_Count[side];
-	if(forward)
+	for(i=0; i<n; i++)
 	{
-		for(i=0; i<n; i++)
-		{
-			if(a[i].KIND != KIND_BAY)
-				continue;
-			if(a[i].POSITION < (cur_bay_pos + margin))
-				continue;
-			if(Is_Prohibited(side, a[i].ID, level_no))
-				continue;
-			*target_pos = a[i].POSITION;
-			*target_bay = a[i].ID;
-			return 1;
-		}
+		if((a[i].KIND != KIND_BAY) && (a[i].KIND != KIND_STATION))
+			continue;
+		if((a[i].KIND == KIND_BAY) && Is_Prohibited(side, a[i].ID, level_no))
+			continue;		// 막힌 베이는 건너뜀
+		Step_Pick(forward, cur_bay_pos, margin, a[i].POSITION, a[i].ID, a[i].KIND,
+				  &found, &best_pos, &best_id, &best_kind);
 	}
-	else
+	if((Rack.Bay_Start != 0) && (Rack.Bay_End != 0))
 	{
-		for(i=n; i>0; i--)
-		{
-			if(a[i-1].KIND != KIND_BAY)
-				continue;
-			if(a[i-1].POSITION > (cur_bay_pos - margin))
-				continue;
-			if(Is_Prohibited(side, a[i-1].ID, level_no))
-				continue;
-			*target_pos = a[i-1].POSITION;
-			*target_bay = a[i-1].ID;
-			return 1;
-		}
+		Step_Pick(forward, cur_bay_pos, margin, Rack.Bay_Start, 0, KIND_NONE, &found, &best_pos, &best_id, &best_kind);
+		Step_Pick(forward, cur_bay_pos, margin, Rack.Bay_End, 0, KIND_NONE, &found, &best_pos, &best_id, &best_kind);
 	}
-	return 0;
+	if(!found)
+		return 0;
+	*target_pos = best_pos;
+	*target_id = best_id;
+	if(target_kind)
+		*target_kind = best_kind;
+	return 1;
 }
-// 수동 승강(레벨 이동): 지금 베이 칸 기준으로 금지랙이 아닌 다음/이전 레벨을 찾음
+// 수동 승강(레벨 이동): 지금 베이 칸 기준으로 다음/이전에 설 위치를 찾음
+//   서는 곳 : 막히지 않은 레벨, 스테이션 높이, 수동 승강 시작/끝 위치
+//             스테이션 높이가 랙 레벨 높이와 같다는 보장이 없으므로 스테이션도 따로 선다.
+//             (기존 Create_Reference_Position 의 승강 순서에는 스테이션이 없었음 -> 새로 추가된 동작)
+//             스테이션 높이는 한 곳만: 화물 있음 = 상위치, 화물 없음 = 하위치 (기존 수동 승강 로직과 동일)
+//   시작/끝 위치는 Vexi 설정값이고, 두 값이 모두 0이 아닐 때만 넣는다. 범위 알람은 기존 로직이 그대로 판단.
 //   offset  : 레벨 위치에 더하는 값 (상위치 offset 또는 하위치 offset). target_pos 에 이미 더해서 돌려줌
+//             (스테이션은 자기 상위치/하위치 offset 을 쓰고, 시작/끝 위치는 offset 없이 설정값 그대로)
 //   bay_no  : 지금 있는 베이 번호 (금지랙 검사용)
-// 반환 : 1 = 찾음 (target_pos, target_level), 0 = 없음
+//   has_goods : 1 = 화물 있음 (GOX 센서 감지, m_St.Inv_St[INV_FORK_1].Status1.GoodsFlag_Or_MoveHome), 0 = 없음
+// 반환 : 1 = 찾음, 0 = 없음
+//   target_level : 레벨이면 레벨 번호, 스테이션이면 St_No, 시작/끝 위치면 0
+//   target_kind  : KIND_LEVEL / KIND_STATION / KIND_NONE(= 수동 시작/끝 위치)  (필요 없으면 NULL)
 INT08U RackSetting_StepLevel(INT08U side, INT08U forward, INT32S cur_level_pos, INT32S offset, INT32S margin,
-							 INT16U bay_no, INT32S* target_pos, INT08U* target_level)
+							 INT16U bay_no, INT08U has_goods,
+							 INT32S* target_pos, INT08U* target_level, INT08U* target_kind)
 {
 	INT16U i;
 	INT16U n;
 	const RS_Node_t* a;
+	INT08U found = 0;
+	INT32S best_pos = 0;
+	INT16U best_id = 0;
+	INT08U best_kind = KIND_NONE;
+
 	if(!Rack.Ready || !RackExt.Ready)
 		return 0;
 	side &= 1;
 	a = Rack.Alignment_Level[side];
 	n = Rack.LevelNode_Count[side];
-	if(forward)
+	for(i=0; i<n; i++)
 	{
-		for(i=0; i<n; i++)
+		if(a[i].KIND == KIND_STATION)
 		{
-			if(a[i].KIND != KIND_LEVEL)
+			// 스테이션 높이: 기존 수동 승강(Ctr_Lift_Manual_Pos_Site_N)과 같이
+			//   화물이 있으면 상위치(LiftPos + LevelUpOffset)에만, 화물이 없으면 하위치(LiftPos + LevelDnOffset)에만 선다.
+			if((a[i].ID == 0) || (a[i].ID > Rack.Station_Count))
 				continue;
-			if((a[i].POSITION + offset) < (cur_level_pos + margin))
-				continue;
-			if(Is_Prohibited(side, bay_no, (INT08U)a[i].ID))
-				continue;
-			*target_pos = a[i].POSITION + offset;
-			*target_level = (INT08U)a[i].ID;
-			return 1;
+			Step_Pick(forward, cur_level_pos, margin,
+					  Rack.st[a[i].ID - 1].InPosition.LiftPos +
+					  (has_goods ? (INT32S)Rack.st[a[i].ID - 1].LevelUpOffset : (INT32S)Rack.st[a[i].ID - 1].LevelDnOffset),
+					  a[i].ID, KIND_STATION, &found, &best_pos, &best_id, &best_kind);
+			continue;
 		}
+		if(a[i].KIND != KIND_LEVEL)
+			continue;
+		if(Is_Prohibited(side, bay_no, (INT08U)a[i].ID))
+			continue;		// 막힌 레벨은 건너뜀
+		Step_Pick(forward, cur_level_pos, margin, a[i].POSITION + offset, a[i].ID, KIND_LEVEL,
+				  &found, &best_pos, &best_id, &best_kind);
 	}
-	else
+	if((Rack.Level_Start != 0) && (Rack.Level_End != 0))
 	{
-		for(i=n; i>0; i--)
-		{
-			if(a[i-1].KIND != KIND_LEVEL)
-				continue;
-			if((a[i-1].POSITION + offset) > (cur_level_pos - margin))
-				continue;
-			if(Is_Prohibited(side, bay_no, (INT08U)a[i-1].ID))
-				continue;
-			*target_pos = a[i-1].POSITION + offset;
-			*target_level = (INT08U)a[i-1].ID;
-			return 1;
-		}
+		Step_Pick(forward, cur_level_pos, margin, Rack.Level_Start, 0, KIND_NONE, &found, &best_pos, &best_id, &best_kind);
+		Step_Pick(forward, cur_level_pos, margin, Rack.Level_End, 0, KIND_NONE, &found, &best_pos, &best_id, &best_kind);
 	}
-	return 0;
+	if(!found)
+		return 0;
+	*target_pos = best_pos;
+	*target_level = (INT08U)best_id;
+	if(target_kind)
+		*target_kind = best_kind;
+	return 1;
 }
 
 
@@ -548,25 +602,36 @@ INT08U RackSetting_StepLevel(INT08U side, INT08U forward, INT32S cur_level_pos, 
 ///---------------------------------------------
 //
 // 목적 : 랙장 안에 있는 스테이션이 베이/레벨 몇 칸을 차지하는지 Vexi 에는 값이 없으므로,
-//        Vexi 디버그 화면의 입력칸으로 "가로 / 높이"만 따로 받아 저장하고
+//        Vexi 디버그 화면의 입력칸으로 스테이션의 주행/승강 시작 위치와 끝 위치(mm)를 받아 저장하고
 //        그 범위 안에 들어오는 베이/레벨 칸을 금지칸처럼 건너뛰게 한다. (프로토콜 변경 없음)
+//        저장하는 값은 정위치 대비 거리가 아니라 입력한 위치 값 그대로(절대값)다.
+//        좌/우 구분은 Vexi 스테이션 설정의 포크 부호(ForkDepth)를 쓴다.  + = 우측, - = 좌측
 //
-// [사용방법]  Vexi > D.Debug > Developer 화면 오른쪽 아래 1~10 입력칸 + [제어] 버튼
+// [사용방법]  Vexi > D.Debug > Developer 화면 오른쪽 아래 1~10 입력칸 + [제어] 버튼 (칸마다 따로 [제어])
 //   전제 : 장비가 Setup 모드 (Force 모드는 안 됨)
-//   1) 4번 칸에 (1000 + 스테이션번호) 입력 후 [제어]          예) 3번 스테이션 = 1003
-//   2) 1번 칸 = 좌우   (0 = 좌, 1 = 우)                        입력 후 [제어]
-//   3) 2번 칸 = 가로   (mm, 정위치 중심 기준 좌우 합계)        입력 후 [제어]
-//   4) 3번 칸 = 높이   (mm, 정위치 아래로 차지하는 길이)       입력 후 [제어]
-//   5) 4번 칸에 1100 입력 후 [제어]  -> 플래시에 저장 (이때부터 적용)
-//   6) 4번 칸에 0 입력 후 [제어]     -> 종료 (저장 안 한 값은 버려짐)
-//   - 다른 스테이션은 1)~5) 를 반복. 가로/높이를 0 으로 쓰고 저장하면 "점유 없음".
-//   - 10분 동안 입력이 없거나 Setup 모드가 끝나면 자동 종료. 9300 계열을 쓰면 자동 종료.
-//   - 순서는 반드시 4번(스테이션 선택) 먼저. 1~3번 칸은 평소엔 "이동 명령"이라 선택 전에 쓰면 안 됨.
+//   4번 칸은 원래 모드 비밀번호 칸 (9300 = 위치제어 모드, 0 = 해제). 여기에 편집 시작 코드를 추가했다.
+//   1) 4번 칸에 (1000 + 스테이션번호) 입력 후 [제어]          예) 3번 스테이션 = 1003  (편집 시작, 위치제어 모드는 꺼짐)
+//   2) 5번 칸 = 0 : 주행 값 저장,  1 : 승강 값 저장            입력 후 [제어]   (2 : 이 스테이션 점유 삭제)
+//   3) 6번 칸 = 시작 위치(mm)                                  입력 후 [제어]
+//   4) 7번 칸 = 끝 위치(mm)                                    입력 후 [제어]  -> 이 순간 검사 후 바로 플래시 저장
+//      (시작/끝 순서는 상관없음. 시작이 더 크면 자동으로 바꿔서 계산)
+//   5) 같은 스테이션의 다른 축은 2)~4) 를 반복.  다른 스테이션은 4번 칸에 새 번호.
+//   6) 4번 칸에 0 또는 9300 등 다른 값 입력 후 [제어]  -> 편집 종료 (그 값은 원래대로 처리됨. 9300 = 위치제어 모드)
+//   - 7번 칸 입력 때 아래 중 하나라도 해당하면 이번 입력은 무시하고 로그에 ALARM 을 남긴다 (저장 안 함).
+//        축(5번 칸) 미기입/무효, 시작(6번 칸) 미기입/무효, 끝(7번 칸) 무효, 시작 = 끝
+//        무효한 값 = 1 ~ SDIM_POS_MAX_MM 범위 밖.  (0 = 미기입 취급)
+//   - 한 번 입력(7번 칸)이 끝나면 축/시작 값은 지워진다 -> 다음 입력 때 5번, 6번 칸부터 다시 입력.
+//   - 주행/승강 두 축 모두 저장돼야 점유로 인정한다 (한 축만 저장하면 점유 없음 + 경고 로그).
+//   - 5, 6, 7번 칸은 원래 다른 명령(5번 = 브레이크 등)이 있는 칸이라 "편집 중에만" 이 모듈이 가져간다.
+//   - 10분 동안 입력이 없거나 Setup 모드가 끝나면 자동 종료.
 //
 // [판정 기준]
-//   주행 점유 구간 = TravPos - 가로/2  ~  TravPos + 가로/2        (정위치 중심 기준)
-//   승강 점유 구간 = LiftPos - 높이    ~  LiftPos + SDIM_LIFT_UP_MM (위쪽은 고정 80mm)
-//   베이 위치와 레벨 위치가 모두 구간 안에 들어오는 칸 = 스테이션이 차지한 칸 = 건너뜀
+//   주행 점유 구간 = 저장한 주행 시작 ~ 주행 끝  (작은 값 ~ 큰 값)
+//   승강 점유 구간 = 저장한 승강 시작 ~ 승강 끝  (작은 값 ~ 큰 값)
+//   베이/레벨 공통 : 칸 범위 = 그 칸의 Vexi 위치 +- 간격/2.
+//                   간격 = 바로 다음 칸 위치 - 이 칸 위치 (칸마다 자기 간격, 좌/우 따로), 맨 마지막 칸은 이 칸 - 바로 앞 칸.
+//                   칸 범위가 스테이션 구간과 겹치면 침범, 딱 닿기만 하면 침범 아님(경고 로그).
+//   베이와 레벨이 모두 침범인 칸 = 스테이션이 차지한 칸 = 건너뜀
 //
 // [연결 위치]  (헤더 파일이 없어서 공개 함수 선언은 dev_SRM.h 에 있다)
 //   (1) com_tml.c  rxFuncControlReq() : switch 앞에서 RackSetting_FuncCtrl() 호출.
@@ -578,32 +643,32 @@ INT08U RackSetting_StepLevel(INT08U side, INT08U forward, INT32S cur_level_pos, 
 //       RackSetting_HasStationBlock() 가 0 일 때만 적용되게 바꿨다.
 //   점유 값을 하나도 입력하지 않으면(저장 안 함) 위 3곳 모두 기존과 같은 결과가 나온다.
 //
-// [저장 위치]  외부 플래시 ExtFlashSEnv1(4KB) 의 Reserved[1024] 앞부분 306바이트 사용.
-//   "SDim"(4) + 스테이션 50개 x 6바이트 + CRC(2).  CRC = 저장된 값이 깨졌는지 확인하는 검사값
+// [저장 위치]  외부 플래시 ExtFlashSEnv1(4KB) 의 Reserved[1024] 앞부분 806바이트 사용.
+//   "SDm3"(4) + 스테이션 50개 x 16바이트 + CRC(2).  CRC = 저장된 값이 깨졌는지 확인하는 검사값
 //   (기존 Station/Prohibit 과 같은 crcInitStrCalc 사용). 기존 저장 함수는 4KB 전체를 읽고 다시 쓰므로 안 지워진다.
 
-#define SDIM_INIT_CODE			("SDim")		// 이 블록이 저장된 적 있는지 표시하는 4글자
-#define SDIM_CODE_SELECT		(1000)			// 4번 칸: 1001~1050 = 스테이션 1~50 선택
-#define SDIM_CODE_SAVE			(1100)			// 4번 칸: 1100 = 저장
-#define SDIM_MAX_MM				(30000)			// 가로/높이 입력 허용 최대값
+#define SDIM_INIT_CODE			("SDm3")		// 이 블록이 저장된 적 있는지 표시하는 4글자 (이전 방식의 "SDim"/"SDm2" 블록은 무시됨)
+#define SDIM_CODE_SELECT		(1000)			// 4번 칸: 1001~1050 = 스테이션 1~50 편집 시작 (다른 값 = 편집 종료)
+#define SDIM_AXIS_TRAV			(0)				// 5번 칸: 0 = 주행 값 저장
+#define SDIM_AXIS_LIFT			(1)				// 5번 칸: 1 = 승강 값 저장
+#define SDIM_AXIS_CLEAR			(2)				// 5번 칸: 2 = 이 스테이션 점유 삭제
+#define SDIM_AXIS_NONE			(0xFF)			// 5번 칸 미기입 상태
+#define SDIM_POS_MAX_MM			(300000)		// 위치 입력 허용 최대값 (1 ~ 이 값, 0 은 미기입 취급)
 #define SDIM_TIMEOUT_MS			(600 * 1000)	// 입력 없으면 자동 종료 (10분, 기존 9300 모드와 동일)
-#define SDIM_LIFT_UP_MM			(80)			// 정위치에서 위쪽으로 차지하는 고정 길이
-#define SDIM_EDGE_MARGIN_MM		(0)				// 칸 반폭 보정. 0 이면 칸 중심이 구간 안에 있을 때만 막음
-
 typedef struct __attribute__((__packed__))
 {
-	INT08U Side;		// 0 = 좌, 1 = 우
-	INT08U Reserved;
-	INT16U Width;		// 가로(mm)  : 정위치 중심 기준 좌우 합계
-	INT16U Height;		// 높이(mm)  : 정위치(LiftPos) 아래로 차지하는 길이
-} StDim_t;				// 6 bytes
+	INT32S TravStart;	// 주행 시작 위치(mm, 입력값 그대로)
+	INT32S TravEnd;		// 주행 끝 위치(mm)
+	INT32S LiftStart;	// 승강 시작 위치(mm)
+	INT32S LiftEnd;		// 승강 끝 위치(mm)
+} StDim_t;				// 16 bytes
 
 typedef struct __attribute__((__packed__))
 {
 	INT08U InitCode[4];
 	StDim_t Dim[MAX_STATION_COUNT];
 	INT16U DataCRC;		// (CRC 는 STM32 HAL 매크로 이름이라 사용 불가)
-} StDimBlock_t;			// 4 + 300 + 2 = 306 bytes
+} StDimBlock_t;			// 4 + 800 + 2 = 806 bytes
 
 // 플래시 Reserved[1024] 안에 들어가는지 컴파일 때 검사 (넘으면 배열 크기가 -1 이라 에러)
 typedef char StDimBlockSizeCheck[(sizeof(StDimBlock_t) <= sizeof(((ExtFlashSEnv1*)0)->Reserved)) ? 1 : -1];
@@ -621,6 +686,9 @@ static StDim_t SdimEdit[MAX_STATION_COUNT];			// 편집 중인 값 (저장 전�
 static SdimRange_t SdimRange[MAX_STATION_COUNT];	// Sdim + Vexi 스테이션 좌표로 계산한 점유 구간
 static INT08U Sdim_Mode;							// 0 = 편집 안 함, 1~50 = 편집 중인 스테이션 번호
 static INT32U Sdim_Timer;							// 마지막 입력 시각 (자동 종료용)
+static INT08U Sdim_Axis = SDIM_AXIS_NONE;			// 5번 칸으로 받은 축 (미기입 = SDIM_AXIS_NONE)
+static INT32S Sdim_Start;							// 6번 칸으로 받은 시작 위치 (유효할 때만 Sdim_StartSet = 1)
+static INT08U Sdim_StartSet;
 
 // 입력 가능한 상태인지 (Setup 모드이고 Force 가 아닐 때만)
 static INT08U Sdim_Gate(void)
@@ -628,11 +696,68 @@ static INT08U Sdim_Gate(void)
 	return ((m_St.SRM_Mode.Bit.Setup == 1) && (m_St.SRM_Mode.Bit.Force == 0)) ? 1 : 0;
 }
 
+// 칸(베이 또는 레벨)과 스테이션 구간(st_lo ~ st_hi)의 관계
+//   칸 범위 = 그 칸의 Vexi 위치 +- 간격/2
+//     간격 = 바로 다음 칸 위치 - 이 칸 위치 (칸마다 자기 간격을 씀, 좌/우 따로)
+//            맨 마지막 칸은 다음 칸이 없으므로 이 칸 위치 - 바로 앞 칸 위치
+//   반환 : 0 = 안 겹침, 1 = 겹침(침범), 2 = 딱 닿기만 함 (침범 아님, 경고 대상)
+//   소수(.5)가 안 생기게 모든 값을 2배로 놓고 비교한다.
+//   칸이 1개뿐이거나 간격이 0이라 못 구하면 칸 위치(점)가 구간 안에 있을 때만 겹침으로 본다 (예전 방식).
+//   pos : 그 쪽(좌/우)의 칸 위치 배열(0-based), count : 칸 수, idx : 볼 칸(0-based)
+static INT08U Cell_Relation(const INT32S* pos, INT16U count, INT16U idx, INT32S st_lo, INT32S st_hi)
+{
+	INT32S pitch;
+	INT32S pos2, cell_lo2, cell_hi2, st_lo2, st_hi2;
+
+	if(idx >= count)
+		return 0;
+
+	pitch = 0;
+	if(count >= 2)
+	{
+		if((idx + 1) < count)
+			pitch = Abs_Diff(pos[idx + 1], pos[idx]);
+		else
+			pitch = Abs_Diff(pos[idx], pos[idx - 1]);
+	}
+
+	pos2 = 2 * pos[idx];
+	cell_lo2 = pos2 - pitch;
+	cell_hi2 = pos2 + pitch;
+	st_lo2 = 2 * st_lo;
+	st_hi2 = 2 * st_hi;
+
+	if(pitch == 0)
+		return ((pos2 >= st_lo2) && (pos2 <= st_hi2)) ? 1 : 0;
+
+	if((st_lo2 < cell_hi2) && (st_hi2 > cell_lo2))
+		return 1;
+	if((st_lo2 <= cell_hi2) && (st_hi2 >= cell_lo2))
+		return 2;
+	return 0;
+}
+
+// 베이 번호(1-based)용
+static INT08U Bay_Cell_Relation(INT08U side, INT16U bay, INT32S st_lo, INT32S st_hi)
+{
+	if((bay == 0) || (bay > Rack.Bay_Count))
+		return 0;
+	return Cell_Relation(Rack.Bay_Position[side & 1], Rack.Bay_Count, bay - 1, st_lo, st_hi);
+}
+
+// 레벨 번호(1-based)용
+static INT08U Level_Cell_Relation(INT08U side, INT16U level, INT32S st_lo, INT32S st_hi)
+{
+	if((level == 0) || (level > Rack.Level_Count))
+		return 0;
+	return Cell_Relation(Rack.Level_Position[side & 1], Rack.Level_Count, level - 1, st_lo, st_hi);
+}
+
 // Sdim + Vexi 스테이션 좌표 -> 점유 구간 계산 (RackSetting_Init 이후, 저장 후에 호출)
 static void Sdim_BuildRange(void)
 {
 	INT08U i;
-	INT32S half;
+	INT16U j;
 
 	memset(SdimRange, 0, sizeof(SdimRange));
 	if(!Rack.Ready)
@@ -642,24 +767,49 @@ static void Sdim_BuildRange(void)
 	{
 		if(Rack.st[i].Type == STATION_NOT_USE)
 			continue;
-		if((Sdim[i].Width == 0) && (Sdim[i].Height == 0))
-			continue;
+		if((Sdim[i].TravStart == 0) && (Sdim[i].TravEnd == 0) && (Sdim[i].LiftStart == 0) && (Sdim[i].LiftEnd == 0))
+			continue;		// 저장된 값 없음 = 점유 없음
 
-		half = (INT32S)((Sdim[i].Width + 1) / 2);		// 홀수면 올림 (넓게 막는 쪽이 안전)
+		// 두 축 모두 시작과 끝이 달라야 점유로 인정 (한 축만 저장했거나 같은 위치에서 두 번 저장한 경우)
+		if((Sdim[i].TravStart == Sdim[i].TravEnd) || (Sdim[i].LiftStart == Sdim[i].LiftEnd))
+		{
+#if RACKSETTING_LOG
+			printf("[RackSetting] WARNING: St%d start/end incomplete (trav %ld~%ld, lift %ld~%ld). Footprint ignored.\r\n",
+				i + 1, (long)Sdim[i].TravStart, (long)Sdim[i].TravEnd, (long)Sdim[i].LiftStart, (long)Sdim[i].LiftEnd);
+#endif
+			continue;
+		}
 
 		SdimRange[i].Valid = 1;
-		SdimRange[i].Side = Sdim[i].Side & 1;
-		SdimRange[i].TravStart = Rack.st[i].InPosition.TravPos - half;
-		SdimRange[i].TravEnd = Rack.st[i].InPosition.TravPos + half;
-		SdimRange[i].LiftStart = Rack.st[i].InPosition.LiftPos - (INT32S)Sdim[i].Height;
-		SdimRange[i].LiftEnd = Rack.st[i].InPosition.LiftPos + SDIM_LIFT_UP_MM;
+		SdimRange[i].Side = (Rack.st[i].ForkDepth < 0) ? LEFT : RIGHT;		// 포크 부호: + 우측, - 좌측
+		// 시작/끝 어느 쪽을 먼저 저장했는지와 상관없이 작은 값 ~ 큰 값
+		SdimRange[i].TravStart = (Sdim[i].TravStart < Sdim[i].TravEnd) ? Sdim[i].TravStart : Sdim[i].TravEnd;
+		SdimRange[i].TravEnd = (Sdim[i].TravStart < Sdim[i].TravEnd) ? Sdim[i].TravEnd : Sdim[i].TravStart;
+		SdimRange[i].LiftStart = (Sdim[i].LiftStart < Sdim[i].LiftEnd) ? Sdim[i].LiftStart : Sdim[i].LiftEnd;
+		SdimRange[i].LiftEnd = (Sdim[i].LiftStart < Sdim[i].LiftEnd) ? Sdim[i].LiftEnd : Sdim[i].LiftStart;
 
-#if DEBUG_MSG
-		if(((Rack.st[i].ForkDepth < 0) ? LEFT : RIGHT) != SdimRange[i].Side)
+#if RACKSETTING_LOG
+		// 스테이션 구간 끝이 베이 칸 경계에 딱 닿으면 침범으로 보지 않는다 -> 시작/끝 위치를 사람이 다시 확인하도록 경고
+		for(j=0; j<Rack.Bay_Count; j++)
 		{
-			printf("[RackSetting] St%d Side(%d) differs from ForkDepth sign.\r\n", i + 1, SdimRange[i].Side);
+			if(Bay_Cell_Relation(SdimRange[i].Side, j + 1, SdimRange[i].TravStart, SdimRange[i].TravEnd) == 2)
+			{
+				printf("[RackSetting] WARNING: St%d trav range %ld~%ld exactly touches %s Bay%d cell edge (not blocked). Re-check start/end position.\r\n",
+					i + 1, (long)SdimRange[i].TravStart, (long)SdimRange[i].TravEnd,
+					(SdimRange[i].Side == LEFT) ? "Left" : "Right", j + 1);
+			}
+		}
+		for(j=0; j<Rack.Level_Count; j++)
+		{
+			if(Level_Cell_Relation(SdimRange[i].Side, j + 1, SdimRange[i].LiftStart, SdimRange[i].LiftEnd) == 2)
+			{
+				printf("[RackSetting] WARNING: St%d lift range %ld~%ld exactly touches %s Level%d cell edge (not blocked). Re-check start/end position.\r\n",
+					i + 1, (long)SdimRange[i].LiftStart, (long)SdimRange[i].LiftEnd,
+					(SdimRange[i].Side == LEFT) ? "Left" : "Right", j + 1);
+			}
 		}
 #endif
+
 	}
 }
 
@@ -667,7 +817,6 @@ static void Sdim_BuildRange(void)
 static INT08U Is_Station_Blocked(INT08U side, INT16U bay, INT08U level)
 {
 	INT08U i;
-	INT32S bay_pos, level_pos;
 
 	if(!Rack.Ready)
 		return 0;
@@ -676,19 +825,16 @@ static INT08U Is_Station_Blocked(INT08U side, INT16U bay, INT08U level)
 	if((bay == 0) || (bay > Rack.Bay_Count) || (level == 0) || (level > Rack.Level_Count))
 		return 0;
 
-	bay_pos = Rack.Bay_Position[side][bay - 1];
-	level_pos = Rack.Level_Position[side][level - 1];
-
 	for(i=0; i<Rack.Station_Count; i++)
 	{
 		if(!SdimRange[i].Valid)
 			continue;
 		if(SdimRange[i].Side != side)
 			continue;
-		if((bay_pos < (SdimRange[i].TravStart - SDIM_EDGE_MARGIN_MM)) || (bay_pos > (SdimRange[i].TravEnd + SDIM_EDGE_MARGIN_MM)))
-			continue;
-		if((level_pos < (SdimRange[i].LiftStart - SDIM_EDGE_MARGIN_MM)) || (level_pos > (SdimRange[i].LiftEnd + SDIM_EDGE_MARGIN_MM)))
-			continue;
+		if(Bay_Cell_Relation(side, bay, SdimRange[i].TravStart, SdimRange[i].TravEnd) != 1)
+			continue;		// 베이 칸 폭이 구간과 겹칠 때만 침범 (딱 닿기만 하면 침범 아님)
+		if(Level_Cell_Relation(side, level, SdimRange[i].LiftStart, SdimRange[i].LiftEnd) != 1)
+			continue;		// 레벨 칸 폭이 구간과 겹칠 때만 침범 (딱 닿기만 하면 침범 아님)
 		return 1;
 	}
 	return 0;
@@ -711,7 +857,7 @@ static INT08U Sdim_LoadFlash(void)
 	crc = crcInitStrCalc(0x0000, (INT08U*)b.Dim, sizeof(b.Dim));
 	if(crc != b.DataCRC)
 	{
-#if DEBUG_MSG
+#if RACKSETTING_LOG
 		printf("[RackSetting] Station dim CRC error. DataCRC: 0x%04x CalcCRC: 0x%04x\r\n", b.DataCRC, crc);
 #endif
 		// 기존 Station 설정 CRC 오류(Station_Config_Init)와 같은 에러 코드로 저장
@@ -739,13 +885,13 @@ static void Sdim_Save(void)
 	{
 		memcpy(m_ExtSEnv1.Reserved, &b, sizeof(b));
 		ExtFlash_WriteData(EXT_RACK_ENV1_ADDR_START, (INT08U*)&m_ExtSEnv1, sizeof(ExtFlashSEnv1));
-#if DEBUG_MSG
+#if RACKSETTING_LOG
 		printf("[RackSetting] Station dim save to external flash. DataCRC: 0x%04x\r\n", b.DataCRC);
 #endif
 	}
 	else
 	{
-#if DEBUG_MSG
+#if RACKSETTING_LOG
 		printf("[RackSetting] Station dim same setting. Do not save in external flash.\r\n");
 #endif
 	}
@@ -771,21 +917,28 @@ INT08U RackSetting_InitFull(void)
 
 // 외부 호출: Vexi Developer 의 1~10번 [제어] 명령(rxFuncControlReq)에서 매번 호출 (사용방법은 위 설명)
 //   반환 1 = 이 모듈이 처리한 명령, 0 = 해당 없음 (원래 코드가 그대로 처리)
-//   스테이션 편집 중에는 Enable_Setup_Move_Position 을 0 으로 꺼서 1~3번 칸이 이동 명령이 되지 않게 한다.
+//   4번 칸은 원래 "모드 비밀번호" 칸이다 (9300 = 위치제어 모드 등). 여기에 1000+스테이션번호를 넣으면 그 스테이션 편집 시작.
+//   편집 중에는 5(축) / 6(시작) / 7(끝)번 칸을 이 모듈이 가져간다 (원래 5번 칸은 브레이크 명령 등이라 편집 중에만).
+//   4번 칸에 1001~1050 이외의 값(0, 9300 등)을 넣으면 편집이 끝나고 그 값은 원래 코드가 그대로 처리한다.
 INT08U RackSetting_FuncCtrl(INT08U index, INT32S value)
 {
 	INT08U n;
+	INT32S lo, hi;
 
 	// 편집 중인데 Setup 모드가 끝났거나 오래 방치됐으면 종료
 	if(Sdim_Mode)
 	{
 		if((!Sdim_Gate()) || (getCalcTimer1ms(Sdim_Timer) > SDIM_TIMEOUT_MS))
+		{
 			Sdim_Mode = 0;
+			Sdim_Axis = SDIM_AXIS_NONE;
+			Sdim_StartSet = 0;
+		}
 	}
 
 	if(index == 4)
 	{
-		// 1001~1050 : 스테이션 선택 (편집 시작)
+		// 1001~1050 : 스테이션 선택 (편집 시작 / 다른 스테이션으로 변경)
 		if((value > SDIM_CODE_SELECT) && (value <= (SDIM_CODE_SELECT + MAX_STATION_COUNT)))
 		{
 			if(!Sdim_Gate())
@@ -795,58 +948,144 @@ INT08U RackSetting_FuncCtrl(INT08U index, INT32S value)
 			if((n > m_ExtSEnv1.StationEnv.TotalUseCnt) ||
 			   (m_ExtSEnv1.StationEnv.StationSet[n - 1].Type == STATION_NOT_USE))
 			{
-				Sdim_Mode = 0;			// Vexi 에 없는 스테이션
-				return 1;
+#if RACKSETTING_LOG
+				printf("[RackSetting] ALARM: St%d is not a Vexi station. Ignored.\r\n", n);
+#endif
+				return 1;		// Vexi 에 없는 스테이션 : 무시
 			}
 
 			if(Sdim_Mode == 0)
 				memcpy(SdimEdit, Sdim, sizeof(Sdim));	// 편집 시작 : 현재 적용 값을 복사
 
 			Sdim_Mode = n;
+			Sdim_Axis = SDIM_AXIS_NONE;
+			Sdim_StartSet = 0;
 			Sdim_Timer = m_pgmEnv.timer1ms;
-			m_pgmEnv.Enable_Setup_Move_Position = 0;	// 1~3번 칸이 이동 명령으로 동작하지 않게 끔
-#if DEBUG_MSG
-			printf("[RackSetting] Station dim edit start. St%d\r\n", n);
+			m_pgmEnv.Enable_Setup_Move_Position = 0;	// 이동 명령으로 동작하지 않게 끔
+#if RACKSETTING_LOG
+			printf("[RackSetting] Station dim edit start. St%d Side=%s\r\n", n,
+				(Rack.st[n - 1].ForkDepth < 0) ? "Left" : "Right");
 #endif
 			return 1;
 		}
 
-		// 1100 : 저장
-		if((value == SDIM_CODE_SAVE) && (Sdim_Mode != 0))
+		// 편집 중 4번 칸에 1001~1050 이외의 값(0, 9300 등) : 편집 종료, 그 값은 원래 코드가 그대로 처리
+		if(Sdim_Mode != 0)
 		{
-			Sdim_Save();
-			Sdim_Timer = m_pgmEnv.timer1ms;
-			return 1;
+			Sdim_Mode = 0;
+			Sdim_Axis = SDIM_AXIS_NONE;
+			Sdim_StartSet = 0;
+#if RACKSETTING_LOG
+			printf("[RackSetting] Station dim edit end (idx=4 val=%ld).\r\n", (long)value);
+#endif
 		}
-
-		// 0 또는 다른 값(9300 등) : 편집 종료, 원래 코드가 처리하게 둠
-		Sdim_Mode = 0;
 		return 0;
 	}
 
-	// 편집 중 1~3번 칸 : 이동 명령이 아니라 값 입력
-	if((Sdim_Mode != 0) && (index >= 1) && (index <= 3))
+	// 편집 중 5(축) / 6(시작) / 7(끝)번 칸 : 원래 명령이 아니라 값 입력
+	if((Sdim_Mode != 0) && ((index == 5) || (index == 6) || (index == 7)))
 	{
 		Sdim_Timer = m_pgmEnv.timer1ms;
 		m_pgmEnv.Enable_Setup_Move_Position = 0;		// 편집 중에는 어떤 경우에도 이동 명령으로 동작하지 않게
 		n = Sdim_Mode - 1;
 
-		if(index == 1)
+		if(index == 5)
 		{
-			if((value == 0) || (value == 1))
-				SdimEdit[n].Side = (INT08U)value;
-		}
-		else if((value >= 0) && (value <= SDIM_MAX_MM))
-		{
-			if(index == 2)
-				SdimEdit[n].Width = (INT16U)value;
-			else
-				SdimEdit[n].Height = (INT16U)value;
-		}
-#if DEBUG_MSG
-		printf("[RackSetting] St%d edit idx=%d val=%ld -> Side=%d Width=%d Height=%d\r\n",
-			Sdim_Mode, index, (long)value, SdimEdit[n].Side, SdimEdit[n].Width, SdimEdit[n].Height);
+			Sdim_Axis = SDIM_AXIS_NONE;
+			Sdim_StartSet = 0;
+			if((value == SDIM_AXIS_TRAV) || (value == SDIM_AXIS_LIFT))
+			{
+				Sdim_Axis = (INT08U)value;
+#if RACKSETTING_LOG
+				printf("[RackSetting] St%d axis=%s\r\n", Sdim_Mode, (value == SDIM_AXIS_TRAV) ? "Trav" : "Lift");
 #endif
+			}
+			else if(value == SDIM_AXIS_CLEAR)
+			{
+				memset(&SdimEdit[n], 0, sizeof(StDim_t));
+#if RACKSETTING_LOG
+				printf("[RackSetting] St%d footprint cleared.\r\n", Sdim_Mode);
+#endif
+				Sdim_Save();
+			}
+			else
+			{
+#if RACKSETTING_LOG
+				printf("[RackSetting] ALARM: idx=5 val=%ld invalid (0=Trav 1=Lift 2=Clear). Ignored.\r\n", (long)value);
+#endif
+			}
+			return 1;
+		}
+
+		if(index == 6)
+		{
+			Sdim_StartSet = 0;
+			if((value >= 1) && (value <= SDIM_POS_MAX_MM))
+			{
+				Sdim_Start = value;
+				Sdim_StartSet = 1;
+#if RACKSETTING_LOG
+				printf("[RackSetting] St%d start=%ld\r\n", Sdim_Mode, (long)value);
+#endif
+			}
+			else
+			{
+#if RACKSETTING_LOG
+				printf("[RackSetting] ALARM: idx=6 start val=%ld invalid (1~%d). Ignored.\r\n", (long)value, SDIM_POS_MAX_MM);
+#endif
+			}
+			return 1;
+		}
+
+		// index == 7 : 끝 위치 입력 -> 여기서 한꺼번에 검사하고 저장
+		if(Sdim_Axis == SDIM_AXIS_NONE)
+		{
+#if RACKSETTING_LOG
+			printf("[RackSetting] ALARM: St%d axis(idx=5) not entered. End val=%ld ignored.\r\n", Sdim_Mode, (long)value);
+#endif
+		}
+		else if(!Sdim_StartSet)
+		{
+#if RACKSETTING_LOG
+			printf("[RackSetting] ALARM: St%d start(idx=6) missing or invalid. End val=%ld ignored.\r\n", Sdim_Mode, (long)value);
+#endif
+		}
+		else if((value < 1) || (value > SDIM_POS_MAX_MM))
+		{
+#if RACKSETTING_LOG
+			printf("[RackSetting] ALARM: St%d end val=%ld invalid (1~%d). Ignored.\r\n", Sdim_Mode, (long)value, SDIM_POS_MAX_MM);
+#endif
+		}
+		else if(Sdim_Start == value)
+		{
+#if RACKSETTING_LOG
+			printf("[RackSetting] ALARM: St%d start and end are the same (%ld). Ignored.\r\n", Sdim_Mode, (long)value);
+#endif
+		}
+		else
+		{
+			lo = (Sdim_Start < value) ? Sdim_Start : value;
+			hi = (Sdim_Start < value) ? value : Sdim_Start;
+			if(Sdim_Axis == SDIM_AXIS_TRAV)
+			{
+				SdimEdit[n].TravStart = lo;
+				SdimEdit[n].TravEnd = hi;
+			}
+			else
+			{
+				SdimEdit[n].LiftStart = lo;
+				SdimEdit[n].LiftEnd = hi;
+			}
+#if RACKSETTING_LOG
+			printf("[RackSetting] St%d %s range %ld~%ld saved.\r\n", Sdim_Mode,
+				(Sdim_Axis == SDIM_AXIS_TRAV) ? "Trav" : "Lift", (long)lo, (long)hi);
+#endif
+			Sdim_Save();
+		}
+
+		// 한 번 입력이 끝나면(성공/실패 모두) 축과 시작 값은 지움 -> 다음엔 5번, 6번 칸부터 다시
+		Sdim_Axis = SDIM_AXIS_NONE;
+		Sdim_StartSet = 0;
 		return 1;
 	}
 
@@ -888,7 +1127,9 @@ INT08U RackSetting_GetStationSpan(INT08U st_no, INT16U* bay_prev, INT16U* bay_ne
 	for(i=0; i<Rack.Bay_Count; i++)
 	{
 		pos = Rack.Bay_Position[s][i];
-		if(pos < (r->TravStart - SDIM_EDGE_MARGIN_MM))
+		if(Bay_Cell_Relation(s, i + 1, r->TravStart, r->TravEnd) == 1)
+			continue;		// 침범당한 베이는 앞/뒤 후보가 아님
+		if(pos < r->TravStart)
 		{
 			if(!have_prev || (pos > prev_pos))
 			{
@@ -897,7 +1138,7 @@ INT08U RackSetting_GetStationSpan(INT08U st_no, INT16U* bay_prev, INT16U* bay_ne
 				*bay_prev = i + 1;
 			}
 		}
-		else if(pos > (r->TravEnd + SDIM_EDGE_MARGIN_MM))
+		else
 		{
 			if(!have_next || (pos < next_pos))
 			{
@@ -915,7 +1156,9 @@ INT08U RackSetting_GetStationSpan(INT08U st_no, INT16U* bay_prev, INT16U* bay_ne
 	for(i=0; i<Rack.Level_Count; i++)
 	{
 		pos = Rack.Level_Position[s][i];
-		if(pos < (r->LiftStart - SDIM_EDGE_MARGIN_MM))
+		if(Level_Cell_Relation(s, i + 1, r->LiftStart, r->LiftEnd) == 1)
+			continue;		// 침범당한 레벨은 앞/뒤 후보가 아님
+		if(pos < r->LiftStart)
 		{
 			if(!have_prev || (pos > prev_pos))
 			{
@@ -924,7 +1167,7 @@ INT08U RackSetting_GetStationSpan(INT08U st_no, INT16U* bay_prev, INT16U* bay_ne
 				*level_prev = (INT08U)(i + 1);
 			}
 		}
-		else if(pos > (r->LiftEnd + SDIM_EDGE_MARGIN_MM))
+		else
 		{
 			if(!have_next || (pos < next_pos))
 			{
@@ -1056,7 +1299,7 @@ void RackSetting_ShadowCompare(void)
 	last_old_bay = old_bay;	last_new_bay = new_bay;
 	last_old_lv = old_lv;	last_new_lv = new_lv;
 
-#if DEBUG_MSG
+#if RACKSETTING_LOG
 	printf("[RackSetting] SHADOW DIFF side=%d trav=%ld lift=%ld | old St%d Bay%d Lv%d | new St%d Bay%d Lv%d | diff %lu/%lu\r\n",
 		side, (long)trav_pos, (long)lift_pos,
 		old_st, old_bay, old_lv, new_st, new_bay, new_lv,

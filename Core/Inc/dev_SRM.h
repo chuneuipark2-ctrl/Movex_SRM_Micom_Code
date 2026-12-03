@@ -81,6 +81,28 @@ INT08U RackSetting_HasStationBlock(void);								// 스테이션 점유 범위 �
 INT08U RackSetting_IsStationCellRow(INT08U row, INT16U bay, INT08U level);	// 스테이션이 차지한 칸인지
 void RackSetting_ShadowCompare(void);										// 기존 번호와 정렬 배열 번호 비교(로그만, 동작 무관)
 
+// 수동 운전용 (Ctr_Trav_Manual_Pos_RackSetting_REV_PCE / Ctr_Lift_Manual_Pos_RackSetting_REV_PCE 에서 사용)
+//   side : 0 = 좌, 1 = 우 (RackSetting.c 의 LEFT / RIGHT 와 같음)
+//   target_kind 값 : RackSetting.c 의 KIND_* 와 같음
+#define RS_KIND_NONE		(0)		// 수동 시작/끝 위치
+#define RS_KIND_BAY			(1)
+#define RS_KIND_LEVEL		(2)
+#define RS_KIND_STATION		(3)
+INT08U RackSetting_Locate(INT08U side, INT32S cur_bay_pos, INT32S cur_level_pos,
+						  INT32S bay_tol, INT32S level_tol,
+						  INT08U* st_no, INT16U* bay_no, INT08U* level_no);
+INT08U RackSetting_StepBay(INT08U side, INT08U forward, INT32S cur_bay_pos, INT32S margin,
+						   INT08U level_no, INT32S* target_pos, INT16U* target_id, INT08U* target_kind);
+INT08U RackSetting_StepLevel(INT08U side, INT08U forward, INT32S cur_level_pos, INT32S offset, INT32S margin,
+							 INT16U bay_no, INT08U has_goods,
+							 INT32S* target_pos, INT08U* target_level, INT08U* target_kind);
+
+// 1 = 수동 운전에 사이트별 함수 대신 RackSetting 기반 새 함수를 쓴다 (dev_SRM.c 의 수동 주행/승강 함수 선택부).
+//   0 = 기존 사이트별 함수 그대로 (기본값, 동작 변화 없음)
+#ifndef RACKSETTING_MANUAL_FUNC
+#define RACKSETTING_MANUAL_FUNC		(0)
+#endif
+
 INT08U Check_Fork_Center_Alarm(void);
 
 #define INVERTOR_INSTALL_COUNT 3

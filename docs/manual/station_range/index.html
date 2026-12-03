@@ -1,27 +1,337 @@
 <!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8">
-<title>MX SRM — 스테이션 점유 범위 판정 해설 및 영향 분석 (전 2장)</title>
+<title>MX SRM — 스테이션 점유 범위 · DEBUG 창 사용법 · 수동 운전 새 함수 설명서</title>
 <link rel="stylesheet" href="style.css"></head><body>
 
-<h1>MX SRM — 스테이션 점유 범위 판정 해설 및 영향 분석 (전 2장)</h1>
-<p class="meta">대상: <code>MX_SRM_App_Ver_4.4_260507</code> · 작성일: 2026-12-02 · 구현: <code>Core/Src/RackSetting.c</code> 외 4개 파일 연결 · 브라우저 인쇄로 PDF 변환 가능</p>
+<h1>MX SRM — 스테이션 점유 범위 · DEBUG 창 사용법 · 수동 운전 새 함수 설명서</h1>
+<p class="meta">대상: <code>MX_SRM_App_Ver_4.4_260507</code> · 작성일: 2026-12-03 · 구현: <code>Core/Src/RackSetting.c</code>(새 파일) + <code>dev_SRM.c / dev_SRM.h / com_tml.c / main.c</code> 연결 · 브라우저 인쇄로 PDF 변환 가능<br>
+이 문서 하나가 이전의 "스테이션 점유 범위 판정 해설서(01~02장)"를 대체한다. (가로/높이 입력 방식, 4번 칸 1100 저장 방식은 폐기됨)</p>
 
-<div class="note"><b>문서 구성 안내</b><br>
-랙장 안에 있는 스테이션이 베이/레벨 몇 칸을 차지하는지를 <b>Vexi Developer 입력칸(가로/높이/좌우)</b>으로 받아 판정하고, 그 칸을 금지칸처럼 건너뛰게 한 기능의 원리·사용법(01장)과, 기존 코드 대비 정위치 판정·동작 로직에 미치는 영향 및 이상 징후 분석(02장)을 담았습니다.</div>
+<div class="note"><b>한 줄 요약</b><br>
+Vexi 에는 "스테이션이 베이/레벨 몇 칸을 차지하는지" 값이 없다. 그래서 Vexi Developer 입력칸(4~7번)으로 스테이션의 <b>주행/승강 시작·끝 위치(mm)</b>를 받아 플래시에 저장하고,
+그 범위에 걸리는 베이/레벨 칸을 <b>금지칸처럼 건너뛴다</b>. 또 사이트별로 갈라져 있던 수동 운전 함수를 대신할 <b>새 수동 주행/승강 함수(<code>_REV_PCE</code>)</b>가 같은 데이터로 "다음에 설 위치"를 정한다. 통신 프로토콜은 바꾸지 않았다.</div>
 
-<h2>목차 (2장)</h2>
-<table class="toc">
-<tr><th style="width:6%">장</th><th style="width:38%">문서 제목</th><th>핵심 내용 요약</th></tr>
-<tr><td><b>01</b></td><td><a href="01_스테이션범위판정_원리와사용법.html">스테이션 점유 범위 판정 — 원리와 사용법</a></td><td>Developer 1~4번 칸 입력 규칙(1001~1050 선택, 1100 저장), 점유 구간 계산식(<code>TravPos ± 가로/2</code>, <code>LiftPos − 높이 ~ +80</code>), 수치 예제, 판정 함수, 플래시 저장 구조와 CRC, 코드 연결 지도</td></tr>
-<tr><td><b>02</b></td><td><a href="02_기존코드대비_영향분석.html">기존 코드 대비 영향 분석</a></td><td>변경 코드 전수, 달라지지 않는 것(정위치 판정·번호 산출), 입력 전/후 결과 비교표, 영향받는 호출 경로, 알아둘 점(정렬 배열은 구현됨 · 번호 산출 연결만 남음), 미구현 항목, 현장 시험 체크리스트, 되돌리는 방법</td></tr>
+<h2>목차</h2>
+<ol>
+<li><a href="#s1">구성 요소와 연결 지도</a></li>
+<li><a href="#s2">DEBUG(Developer) 창 사용법 — 가장 중요</a></li>
+<li><a href="#s3">점유 판정 원리 (겹침 / 닿음 / 두 축)</a></li>
+<li><a href="#s4">수동 운전 새 함수 <code>_REV_PCE</code> — 어디에 서는가</a></li>
+<li><a href="#s5">플래시 저장 구조</a></li>
+<li><a href="#s6">로그 읽는 법과 스위치(매크로)</a></li>
+<li><a href="#s7">시험 체크리스트 · 되돌리는 방법</a></li>
+<li><a href="#s8">아직 확인되지 않았거나 구현되지 않은 것</a></li>
+</ol>
+
+
+<!-- ====================================================================== -->
+<h2 id="s1">1. 구성 요소와 연결 지도</h2>
+
+<table>
+<tr><th style="width:26%">파일</th><th>역할</th></tr>
+<tr><td><code>Core/Src/RackSetting.c</code> (신규, 헤더 없음)</td><td>Vexi 의 베이/레벨/스테이션/금지랙 설정을 복사해 <b>오름차순 정렬 배열</b>(좌/우 따로)을 만들고, 점유 범위 저장·판정, 현재 위치 번호 판정(<code>RackSetting_Locate</code>), 수동 이동 정지점 탐색(<code>RackSetting_StepBay / StepLevel</code>), 기존 번호와의 비교 로그(<code>RackSetting_ShadowCompare</code>)를 담당. 공개 함수 선언은 <code>dev_SRM.h</code> 에 있음</td></tr>
+<tr><td><code>com_tml.c</code></td><td><code>rxFuncControlReq()</code> 의 switch 앞에서 <code>RackSetting_FuncCtrl()</code> 호출 — Developer 입력칸(0x14 명령)을 먼저 가로챔. 처리하면 <code>Index = 0</code> 으로 바꿔 기존 switch 에 안 걸리게 함. 랙/셀/스테이션/금지랙 수신 처리 끝과 랙환경 Clear 처리 끝에서 <code>RackSetting_InitFull()</code> 호출</td></tr>
+<tr><td><code>main.c</code></td><td><code>Load_ExtFlash_Setting()</code> 끝(부팅)에서 <code>RackSetting_InitFull()</code> 호출</td></tr>
+<tr><td><code>dev_SRM.c</code></td>
+<td>① <code>Check_Prohibit_Rack()</code> 끝에서 <code>RackSetting_IsStationCellRow()</code> 호출 — 스테이션 점유 칸 = 금지칸(결과 코드 11)<br>
+② <code>Check_Order_Prohibit_Rack / _1 / Check_Task_Prohibit_Rack</code> 의 "금지랙 0개면 검사 생략" 조기 반환을 <code>RackSetting_HasStationBlock()</code> 가 0 일 때만 적용<br>
+③ <code>Check_Travel_Hoist_Position_State()</code> 맨 앞에서 <code>RackSetting_ShadowCompare()</code> 호출 (로그만)<br>
+④ 새 수동 함수 <code>Ctr_Trav_Manual_Pos_RackSetting_REV_PCE</code>, <code>Ctr_Lift_Manual_Pos_RackSetting_REV_PCE</code> 추가 + 함수 선택부에 <code>#if RACKSETTING_MANUAL_FUNC</code> 줄 추가</td></tr>
 </table>
 
-<h2>빠른 참조 — 기존 문서와의 연결</h2>
+<div class="good"><b>변하지 않는 것</b> — 점유 값을 하나도 저장하지 않으면 위 ①②는 기존과 같은 결과를 낸다. ③은 로그만 출력한다. ④는 <code>RACKSETTING_MANUAL_FUNC = 0</code>(기본값)이면 컴파일에서 선택줄이 빠져 기존 사이트별 수동 함수가 그대로 쓰인다. 기존 사이트별 수동 함수(<code>Ctr_Trav_Manual_Pos_Site_N</code>, <code>Ctr_Lift_Manual_Pos_Site_N</code>)는 한 줄도 고치지 않았다.</div>
+
+<div class="flow">Vexi [제어] 버튼 (Index, Value)
+      │
+      ▼
+com_tml.c  rxFuncControlReq()
+      │  ① RackSetting_FuncCtrl(Index, Value)  ── 처리함(1) → Index=0 으로 바꿔 기존 switch 우회
+      │                                         └─ 해당 없음(0) → 기존 switch 가 그대로 처리 (9300 위치제어 등)
+      ▼
+RackSetting.c  저장(SdimEdit → 외부 플래시)  →  SdimRange 계산  →  Is_Station_Blocked()
+                                                                    │
+            ┌───────────────────────────────────────────────────────┤
+            ▼                                                       ▼
+ Check_Prohibit_Rack() : 점유 칸 = 금지칸                수동 이동 정지점 탐색 (StepBay / StepLevel)
+ (작업 생성 시 이 칸은 거부)                                  → Ctr_*_Manual_Pos_RackSetting_REV_PCE</div>
+
+
+<!-- ====================================================================== -->
+<h2 id="s2">2. DEBUG(Developer) 창 사용법 — 가장 중요</h2>
+
+<h3>2-1. 화면과 전제</h3>
 <ul>
-<li>랙·셀·스테이션 설정 전체 해설서: <a href="../rack_setting/index.html"><code>docs/manual/rack_setting/index.html</code></a> (01~10장)</li>
-<li>정위치 판정과 정위치 비트: <a href="../rack_setting/06_실시간위치판정과_정위치비트.html"><code>06_실시간위치판정과_정위치비트.html</code></a></li>
-<li>포크 진출 인터록·수동 운전 영향도: <a href="../rack_setting/07_크레인제어로직_영향도_자동_수동_안전.html"><code>07_크레인제어로직_영향도_자동_수동_안전.html</code></a></li>
-<li>Developer 입력칸(함수 제어 0x14)과 위치제어 모드: <a href="../function_analysis/07_예제_상위치하위치_위치제어모드.html"><code>07_예제_상위치하위치_위치제어모드.html</code></a></li>
+<li>위치: <b>Vexi → D.Debug → Developer</b> 화면 오른쪽 아래의 <b>1~10번 입력칸 + [제어] 버튼</b>. 칸마다 값을 넣고 <b>그 칸의 [제어]</b>를 누르면 (칸 번호, 값) 한 쌍이 장비로 간다. 값을 한꺼번에 보내는 것이 아니라 <b>칸마다 따로</b> 눌러야 한다.</li>
+<li>장비가 <b>Setup 모드</b>여야 하고 <b>Force 모드는 안 된다</b>. 아니면 4번 칸의 편집 시작이 무시된다.</li>
+<li>4번 칸은 원래 <b>모드 비밀번호 칸</b>이다 (<code>9300</code> = 위치제어 모드, <code>0</code> = 해제). 여기에 <b>편집 시작 코드(1000+스테이션번호)</b>를 추가했다.</li>
+<li><b>좌/우 구분은 입력하지 않는다.</b> Vexi 스테이션 설정의 <b>포크 부호(ForkDepth)</b>로 정한다 — <code>+</code> 이면 우측, <code>-</code> 이면 좌측.</li>
 </ul>
+
+<h3>2-2. 입력칸 한눈에 보기</h3>
+<table>
+<tr><th style="width:8%">칸</th><th style="width:26%">입력값</th><th>의미 / 동작</th></tr>
+<tr><td><b>4</b></td><td><code>1001 ~ 1050</code></td><td><b>스테이션 1~50 편집 시작</b> (= 1000 + 스테이션 번호). 편집 중 다른 번호를 넣으면 그 스테이션으로 바뀜. 위치제어 모드(<code>Enable_Setup_Move_Position</code>)는 꺼짐</td></tr>
+<tr><td><b>4</b></td><td>그 외 (<code>0</code>, <code>9300</code> 등)</td><td><b>편집 종료</b> 후 그 값은 <b>원래 코드가 그대로 처리</b>. 예: <code>0</code> = 이동 모드 해제, <code>9300</code> = 위치제어 모드 진입</td></tr>
+<tr><td><b>5</b></td><td><code>0</code></td><td>이번 입력은 <b>주행(X) 값</b>을 저장</td></tr>
+<tr><td><b>5</b></td><td><code>1</code></td><td>이번 입력은 <b>승강(Y) 값</b>을 저장</td></tr>
+<tr><td><b>5</b></td><td><code>2</code></td><td>이 스테이션의 점유를 <b>삭제</b>(주행/승강 4개 값을 모두 0 으로 저장). 바로 플래시에 반영</td></tr>
+<tr><td><b>6</b></td><td>위치(mm), <code>1 ~ 300000</code></td><td><b>시작 위치</b></td></tr>
+<tr><td><b>7</b></td><td>위치(mm), <code>1 ~ 300000</code></td><td><b>끝 위치</b>. <b>이 칸을 누르는 순간</b> 검사하고, 통과하면 <b>바로 플래시에 저장</b>하고 적용</td></tr>
+</table>
+
+<div class="warn"><b>5, 6, 7번 칸은 편집 중에만 이 기능이 가져간다.</b> 원래 5번 칸은 <b>모터 브레이크 해제/체결 명령</b> 등이 걸려 있다. 편집 중이 아닐 때(4번 칸에 1001~1050 을 넣기 전, 또는 편집 종료 후)는 기존 동작 그대로다. 편집 중에는 1~3번 칸이 이동 명령으로 동작하지 않는다(위치제어 모드가 꺼지므로).</div>
+
+<h3>2-3. 입력 순서 (표준 절차)</h3>
+<table>
+<tr><th style="width:6%">순서</th><th style="width:20%">칸 / 값</th><th>하는 일</th></tr>
+<tr><td>①</td><td>4번 칸 = <code>1000+n</code></td><td>스테이션 n 편집 시작. 로그에 <code>Station dim edit start. St3 Side=Right</code> 처럼 좌/우가 나온다. 이 좌/우가 맞는지 먼저 확인</td></tr>
+<tr><td>②</td><td>5번 칸 = <code>0</code> 또는 <code>1</code></td><td>이번에 넣을 축 선택 (0 = 주행, 1 = 승강)</td></tr>
+<tr><td>③</td><td>6번 칸 = 시작 위치</td><td>시작 위치 입력 (mm)</td></tr>
+<tr><td>④</td><td>7번 칸 = 끝 위치</td><td>끝 위치 입력 → <b>검사 후 저장</b>. 성공하면 <code>St3 Trav range 2800~4200 saved.</code> 로그</td></tr>
+<tr><td>⑤</td><td>②~④ 를 다른 축으로 한 번 더</td><td><b>주행과 승강 두 축을 모두</b> 저장해야 칸이 막힌다 (2-5 참고)</td></tr>
+<tr><td>⑥</td><td>다른 스테이션이면 ① 부터 다시</td><td>4번 칸에 새 번호</td></tr>
+<tr><td>⑦</td><td>4번 칸 = <code>0</code></td><td>편집 종료 (이미 저장된 값은 그대로 유지, 이동 모드도 해제 상태)</td></tr>
+</table>
+
+<div class="note"><b>시작/끝의 순서는 상관없다.</b> 시작이 끝보다 커도 자동으로 작은 값 ~ 큰 값으로 바꿔서 계산한다. 시작과 끝 입력은 <b>크레인을 움직여 읽은 값을 직접 타자</b>하는 방식이므로, Vexi 위치 표시를 읽어서 넣는다. 저장되는 값은 <b>정위치 대비 거리가 아니라 입력한 절대 위치 그대로</b>다. (실제로 크레인이 갔던 위치라 수동운전 범위에 걸려 못 가는 문제가 없고, 스테이션 정위치를 다시 티칭하면 그 스테이션은 다시 입력해야 한다.)</div>
+
+<h3>2-4. 입력 한 번이 끝나면 지워지는 값</h3>
+<ul>
+<li>7번 칸 입력이 처리되면 <b>성공이든 실패든</b> 5번(축)과 6번(시작) 값은 지워진다. 다음 입력은 <b>5번, 6번 칸부터 다시</b> 넣어야 한다. (한 번 틀린 값이 남아서 다음 입력에 섞이는 것을 막기 위함)</li>
+<li>5번 칸을 다시 누르면 6번(시작) 값도 지워진다 (축을 바꾸면 이전 시작값을 쓰지 않는다).</li>
+<li>6번 칸에 무효값을 넣어도 이전 시작값은 지워진다.</li>
+</ul>
+
+<h3>2-5. 무시되는 경우와 로그 (ALARM)</h3>
+<p>아래 중 하나라도 해당하면 <b>저장하지 않고 무시</b>하고, 디버그 로그에 <code>ALARM</code> 한 줄을 남긴다. 알람 코드를 Vexi 에 띄우지는 않는다(로그만).</p>
+<table>
+<tr><th style="width:36%">상황</th><th>로그 (UART4 디버그 포트)</th></tr>
+<tr><td>Vexi 에 없는(미사용) 스테이션 번호를 선택</td><td><code>[RackSetting] ALARM: St7 is not a Vexi station. Ignored.</code></td></tr>
+<tr><td>5번 칸에 0, 1, 2 가 아닌 값</td><td><code>[RackSetting] ALARM: idx=5 val=3 invalid (0=Trav 1=Lift 2=Clear). Ignored.</code></td></tr>
+<tr><td>6번 칸(시작)이 1~300000 범위 밖 (0 = 미기입 취급)</td><td><code>[RackSetting] ALARM: idx=6 start val=0 invalid (1~300000). Ignored.</code></td></tr>
+<tr><td>7번 칸 입력 때 축(5번)이 미기입</td><td><code>[RackSetting] ALARM: St3 axis(idx=5) not entered. End val=4200 ignored.</code></td></tr>
+<tr><td>7번 칸 입력 때 시작(6번)이 미기입 또는 무효</td><td><code>[RackSetting] ALARM: St3 start(idx=6) missing or invalid. End val=4200 ignored.</code></td></tr>
+<tr><td>7번 칸(끝)이 1~300000 범위 밖</td><td><code>[RackSetting] ALARM: St3 end val=0 invalid (1~300000). Ignored.</code></td></tr>
+<tr><td>시작과 끝이 같은 값</td><td><code>[RackSetting] ALARM: St3 start and end are the same (3000). Ignored.</code></td></tr>
+</table>
+<p>그 외 정상 동작 로그: <code>St3 axis=Trav</code>, <code>St3 start=2800</code>, <code>St3 Trav range 2800~4200 saved.</code>, 플래시에 실제로 쓰면 <code>Station dim save to external flash. DataCRC: 0x....</code>, 같은 값이면 <code>Station dim same setting. Do not save in external flash.</code>, 삭제하면 <code>St3 footprint cleared.</code>, 종료하면 <code>Station dim edit end (idx=4 val=0).</code></p>
+
+<h3>2-6. 자동 종료</h3>
+<ul>
+<li>마지막 입력 후 <b>10분</b>이 지나면 편집이 자동 종료된다 (기존 9300 모드와 같은 시간).</li>
+<li>Setup 모드가 끝나거나 Force 모드가 되면 자동 종료된다.</li>
+<li>편집 중에 4번 칸에 1001~1050 이외의 값을 넣으면 종료된다 (그 값은 기존 코드가 처리).</li>
+</ul>
+
+<h3>2-7. 입력 예 (3번 스테이션, 우측, 주행 2800~4200, 승강 1200~1900)</h3>
+<pre>4번 칸 = 1003   [제어]     →  Station dim edit start. St3 Side=Right
+5번 칸 = 0      [제어]     →  St3 axis=Trav
+6번 칸 = 2800   [제어]     →  St3 start=2800
+7번 칸 = 4200   [제어]     →  St3 Trav range 2800~4200 saved.
+                              Station dim save to external flash. DataCRC: 0x....
+5번 칸 = 1      [제어]     →  St3 axis=Lift
+6번 칸 = 1200   [제어]     →  St3 start=1200
+7번 칸 = 1900   [제어]     →  St3 Lift range 1200~1900 saved.
+4번 칸 = 0      [제어]     →  Station dim edit end (idx=4 val=0).</pre>
+<p>삭제: 편집 시작 후 <code>5번 칸 = 2</code> [제어] → <code>St3 footprint cleared.</code> (즉시 저장)</p>
+
+<h3>2-8. 자주 하는 실수</h3>
+<table>
+<tr><th style="width:42%">증상</th><th>원인 / 해결</th></tr>
+<tr><td>4번 칸에 1003 을 넣어도 아무 로그가 없다</td><td>Setup 모드가 아니거나 Force 모드다. 또는 <code>RACKSETTING_LOG = 0</code> 으로 빌드되어 로그가 안 나온다. Setup 모드로 바꾸고 다시</td></tr>
+<tr><td>7번 칸을 눌렀는데 <code>axis ... not entered</code></td><td>5번 칸을 안 눌렀거나, 7번 입력 한 번이 끝나서 지워졌다. 5번, 6번부터 다시</td></tr>
+<tr><td>5번 칸을 눌렀더니 브레이크가 풀리거나 체결됐다</td><td>편집 중이 아닌 상태에서 눌렀다. 먼저 4번 칸에 1000+n 을 넣었는지 로그로 확인</td></tr>
+<tr><td>편집 중 4번 칸에 9300 을 넣으면 어떻게 되나</td><td>편집이 끝나고(<code>Station dim edit end (idx=4 val=9300)</code>) 같은 값이 기존 코드로 넘어가 위치제어 모드가 켜진다. 켜지지 않으면 Setup 모드 / Force 모드 여부를 확인</td></tr>
+<tr><td>저장했는데 칸이 안 막힌다</td><td>주행과 승강 <b>두 축 모두</b> 저장했는지 확인. 한 축만 저장하면 <code>WARNING: St3 start/end incomplete ...</code> 로그가 나오고 점유 없음으로 둔다</td></tr>
+</table>
+
+
+<!-- ====================================================================== -->
+<h2 id="s3">3. 점유 판정 원리 (겹침 / 닿음 / 두 축)</h2>
+
+<h3>3-1. 칸의 범위 = Vexi 위치 ± 간격/2</h3>
+<p>Vexi 의 베이 1번 위치가 1000, 2번이 2000 이라는 값은 <b>스태커크레인이 탑햇 정중앙을 가리킬 때의 위치</b>다. 그래서 한 칸이 실제로 차지하는 폭은 점이 아니라 <b>위치 ± 간격/2</b> 이다.</p>
+<ul>
+<li>간격 = <b>바로 다음 칸 위치 − 이 칸 위치</b> (칸마다 자기 간격을 쓴다. 좌/우 따로)</li>
+<li><b>맨 마지막 칸</b>은 다음 칸이 없으므로 <b>이 칸 − 바로 앞 칸</b></li>
+<li>베이(주행)와 레벨(승강)에 같은 규칙을 쓴다. 칸이 1개뿐이거나 간격이 0 이면 예전 방식(위치가 구간 안에 있으면 겹침)으로 판정한다.</li>
+<li>모든 비교는 값을 2배로 놓고 한다 (÷2 의 소수 .5 가 생기지 않게).</li>
+</ul>
+
+<h3>3-2. 겹침 / 닿음</h3>
+<table>
+<tr><th style="width:18%">관계</th><th style="width:30%">조건</th><th>결과</th></tr>
+<tr><td><span class="tag r">겹침</span></td><td>칸 범위와 스테이션 범위가 조금이라도 겹침</td><td><b>침범</b> → 그 축에서 막힌 칸</td></tr>
+<tr><td><span class="tag o">닿음</span></td><td>끝점이 딱 맞닿기만 함</td><td><b>침범 아님</b>. 대신 <b>WARNING 로그</b>: 시작/끝 위치를 다시 확인하라는 뜻</td></tr>
+<tr><td><span class="tag g">없음</span></td><td>겹치지도 닿지도 않음</td><td>정상 칸</td></tr>
+</table>
+<p>WARNING 로그 예: <code>[RackSetting] WARNING: St3 trav range 1500~2500 exactly touches Right Bay1 cell edge (not blocked). Re-check start/end position.</code> (승강은 <code>lift range ... Level</code>)</p>
+
+<h3>3-3. 수치 예 — 주행 (베이 위치 1000 / 2000 / 3000 / 4000, 간격 1000)</h3>
+<table>
+<tr><th>베이</th><th>칸 범위</th><th>스테이션 주행 1500 ~ 2500 과의 관계</th></tr>
+<tr><td>1</td><td>500 ~ 1500</td><td>닿음 (침범 아님, 경고)</td></tr>
+<tr><td>2</td><td>1500 ~ 2500</td><td><b>겹침 → 침범</b></td></tr>
+<tr><td>3</td><td>2500 ~ 3500</td><td>닿음 (침범 아님, 경고)</td></tr>
+<tr><td>4</td><td>3500 ~ 4500</td><td>없음</td></tr>
+</table>
+<p>→ 베이 2 가 막히고, 수동 이동 순서는 <b>1베이 → 스테이션 → 3베이</b> 가 된다.</p>
+<p>간격이 칸마다 다르면 각 칸이 자기 간격을 쓴다 (예: 베이 1000, 2000, 3000, 5000, 7000, 8000 → 3번 칸은 간격 2000 이라 2000 ~ 4000 이 아니라 위치 3000 ± 1000, 마지막 8번은 이 칸 − 앞 칸 = 1000). 스테이션 구간이 칸 사이 틈에만 있으면 아무 칸도 막지 않는다.</p>
+
+<h3>3-4. 수치 예 — 승강 (레벨 위치 500 / 1500 / 2500)</h3>
+<table>
+<tr><th>레벨</th><th>칸 범위</th><th>스테이션 승강 1200 ~ 1900 과의 관계</th></tr>
+<tr><td>1</td><td>0 ~ 1000</td><td>없음</td></tr>
+<tr><td>2</td><td>1000 ~ 2000</td><td><b>겹침 → 침범</b></td></tr>
+<tr><td>3</td><td>2000 ~ 3000</td><td>없음 (1900 &lt; 2000)</td></tr>
+</table>
+
+<h3>3-5. 두 축이 모두 겹쳐야 막는다 · 좌/우</h3>
+<ul>
+<li>어떤 칸이 스테이션이 차지한 칸이려면 <b>베이(주행) 겹침 AND 레벨(승강) 겹침</b> 둘 다여야 한다. 위 예에서는 (베이 2, 레벨 2) 한 칸이 막힌다.</li>
+<li>스테이션의 <b>좌/우(ForkDepth 부호)와 같은 쪽 칸만</b> 막는다. 우측 스테이션은 우측 랙 칸만 막는다.</li>
+<li>점유 값이 완전하지 않으면(한 축만 저장, 시작=끝) 그 스테이션은 <b>점유 없음</b>으로 두고 <code>WARNING ... Footprint ignored.</code> 를 남긴다.</li>
+<li>막힌 칸은 <code>Check_Prohibit_Rack()</code> 에서 금지칸(코드 11)으로 처리되어, 작업 생성 시 이 칸이 목적지인 요청은 기존 금지랙과 같은 방식으로 거부된다. Vexi 금지랙 목록에 있는 칸은 기존 규칙(Row_Apply, 싱글/더블딥 등)이 우선한다.</li>
+</ul>
+
+
+<!-- ====================================================================== -->
+<h2 id="s4">4. 수동 운전 새 함수 <code>_REV_PCE</code> — 어디에 서는가</h2>
+
+<h3>4-1. 왜 새 함수인가</h3>
+<p>수동 운전의 "다음에 설 위치"가 사이트마다 다른 함수(<code>Site_4, 8, 9, 10</code> / <code>Site_5, 8, 10, 11, 12, 16</code>)에 하드코딩되어 있다. 최종 목적은 사이트별 수동 함수를 쓰지 않는 것이지만, 기존 코드를 지우면 위험하므로 <b>기존 함수는 그대로 두고 골격을 복사한 새 함수</b>를 만들었다.</p>
+<table>
+<tr><th style="width:26%">새 함수</th><th style="width:26%">복사한 원본</th><th>하는 일</th></tr>
+<tr><td><code>Ctr_Trav_Manual_Pos_RackSetting_REV_PCE(nAction)</code></td><td><code>Ctr_Trav_Manual_Pos_Site_4</code></td><td>수동 주행. 반환 = 목표 위치(mm), 0 = 이동 안 함</td></tr>
+<tr><td><code>Ctr_Lift_Manual_Pos_RackSetting_REV_PCE(nAction, nContinueFlag)</code></td><td><code>Ctr_Lift_Manual_Pos_Site_5</code></td><td>수동 승강. 반환 = 목표 위치(mm), 0 = 이동 안 함</td></tr>
+</table>
+<p><b>켜는 법</b>: <code>dev_SRM.h</code> 의 <code>RACKSETTING_MANUAL_FUNC</code> 를 <code>1</code> 로 (기본값 <code>0</code> = 기존 사이트별 함수). 켜면 사이트(프로젝트 번호)와 상관없이 함수 선택부에서 이 두 함수가 선택된다. <code>Man_Travel_Low_Distance</code> 같은 사이트별 값은 그대로 남는다.</p>
+
+<h3>4-2. 그대로 복사된 부분 (원본과 동일)</h3>
+<ul>
+<li>Setup 모드 / 수동 모드 구분, 속도 선택(저속/중속/강제), 중속 → 저속 전환 거리</li>
+<li><b>수동 시작/끝 범위 알람</b>(<code>ManualDrive.StartPos / EndPos</code> 를 벗어난 목표는 이동하지 않음) — 알람 로직은 건드리지 않았다</li>
+<li>셀 오프셋(<code>Read_CellOffset_Bay_Lv</code>), 모터 명령(<code>Manual_Ctr_Travel</code>, <code>Manual_Control_Lift</code>), 정지(<code>Motor_Move_Stop</code>)</li>
+<li>승강: <b>포크 진출 중 상승/하강</b>, <b>중속 상승/하강</b> 동작</li>
+</ul>
+
+<h3>4-3. 수동 주행(저속 전진/후진)의 정지점</h3>
+<table>
+<tr><th style="width:30%">후보</th><th>규칙</th></tr>
+<tr><td>베이 정위치</td><td>막히지 않은 베이만. <b>지금 있는 레벨</b> 기준으로 금지랙 + 스테이션 점유 칸을 건너뜀</td></tr>
+<tr><td>스테이션 정위치(주행)</td><td>항상 선다 (스테이션 번호별 TravPos)</td></tr>
+<tr><td>수동 시작/끝 위치</td><td>Vexi 에서 설정한 값이고 <b>두 값이 모두 0 이 아닐 때만</b> 정지점에 넣는다</td></tr>
+<tr><td>건너뛰는 기준</td><td>이미 도착한 위치(거리 &lt; 정위치 허용오차 + 히스테리시스)는 건너뛰고 그 다음 정지점으로 간다</td></tr>
+</table>
+<p>한 번 이동 목표는 "진행 방향에서 가장 가까운 정지점" 하나다. 끝에 더 갈 곳이 없으면 이동하지 않는다. 좌/우는 <code>Move_PosFlag</code>(FORK1/2 좌, 우)로 정하고, 둘 다 아니면 기존처럼 이동하지 않는다. 베이로 갈 때는 셀 오프셋을 더하고(스테이션, 수동 시작/끝은 더하지 않음), 중속 이동 목표는 정렬 배열의 맨 앞/맨 뒤 정지점이다.</p>
+
+<h3>4-4. 수동 승강(저속 상승/하강, 포크 중심 상태)의 정지점</h3>
+<table>
+<tr><th style="width:30%">후보</th><th>규칙</th></tr>
+<tr><td>레벨 정위치</td><td>막히지 않은 레벨만. <b>지금 있는 베이</b> 기준으로 금지랙 + 스테이션 점유 칸을 건너뜀. 선택된 레벨은 (지금 베이, 목표 레벨)의 셀 오프셋을 더함</td></tr>
+<tr><td>스테이션 높이</td><td>스테이션은 <b>랙 레벨과 같은 높이라는 보장이 없으므로</b> 별도로 선다. 높이는 <b>한 곳만</b>: <b>화물 있음(GOX 센서 감지) = 상위치</b>(LiftPos + LevelUpOffset), <b>화물 없음 = 하위치</b>(LiftPos + LevelDnOffset). 기존 <code>Ctr_Lift_Manual_Pos_Site_5</code> 의 규칙과 같다</td></tr>
+<tr><td>수동 시작/끝 위치</td><td>두 값이 모두 0 이 아닐 때만 정지점으로 넣는다. 범위를 좁히지 않고 <code>ManualDrive</code> 시작/끝을 이동 가능 범위로 쓴다</td></tr>
+</table>
+<p>화물 판정은 <code>m_St.Inv_St[INV_FORK_1].Status1.GoodsFlag_Or_MoveHome</code> 이고, 이 값은 GOXS1 / GOXM1 / GOXH1 센서를 읽어 정해진다(<code>Is_Exist_Goods(POS_FORK_1)</code>).</p>
+
+<h3>4-5. 원본과 동작이 달라지는 점</h3>
+<table>
+<tr><th style="width:34%">상황</th><th>원본(<code>Site_5</code>/<code>Site_4</code>)</th><th>새 함수</th></tr>
+<tr><td>스테이션 위에서 상승</td><td>곧바로 맨 위(<code>end_pos</code>)까지</td><td>다음 레벨 / 스테이션 높이에서 선다</td></tr>
+<tr><td>스테이션 위에서 하강</td><td>스테이션 아래로 못 내려감</td><td>아래 정지점으로 내려감</td></tr>
+<tr><td>승강 가능 범위</td><td>첫 레벨 + 하위치오프셋 ~ 마지막 레벨 + 상위치오프셋</td><td>수동 시작/끝 (정지점에 포함)</td></tr>
+<tr><td>주행 저속 이동에서 수동 끝 위치(EndPos)</td><td>수동 시작 위치에는 서지만 끝 위치에는 서지 않음 (순서표의 마지막 항목 제외)</td><td>시작/끝 모두 정지점</td></tr>
+<tr><td><code>nContinueFlag</code></td><td>저속 랙 분기에서만 사용 (실제 호출은 항상 0)</td><td>사용하지 않음</td></tr>
+</table>
+
+<div class="warn"><b>스테이션 번호 판정은 아직 기존 방식</b> — 새 함수는 "지금 있는 레벨/베이"를 <code>RackSetting_Locate</code> 로 구하지만, 포크 진출 중 승강과 셀 오프셋 조회는 기존 <code>m_St.PosFork1</code>(Bay_No/Level_No/St_No)을 그대로 쓴다. 기존 번호를 정렬 배열 판정으로 바꾸는 것은 섀도 비교 결과를 본 뒤의 별도 작업이다.</div>
+
+
+<!-- ====================================================================== -->
+<h2 id="s5">5. 플래시 저장 구조</h2>
+<ul>
+<li>위치: 외부 플래시 <code>ExtFlashSEnv1</code>(4KB) 의 <code>Reserved[1024]</code> 앞부분 <b>806바이트</b>.</li>
+<li>구조: <code>"SDm3"</code>(4) + 스테이션 50개 × 16바이트 + CRC(2). 한 스테이션 16바이트 = <code>TravStart, TravEnd, LiftStart, LiftEnd</code> (각 INT32, mm, 입력한 절대값). 좌/우는 저장하지 않고 ForkDepth 부호로 매번 계산한다.</li>
+<li>CRC 는 기존 Station/Prohibit 과 같은 <code>crcInitStrCalc</code> 를 쓴다. 불일치하면 점유 없음으로 시작하고 에러 코드 <code>ERROR1_MCU_PARAM_DATA, 6, 0</code>(Station CRC 오류와 동일)을 저장한다.</li>
+<li>식별자 <code>"SDm3"</code> 가 없으면 "저장된 적 없음"으로 보고 점유 없음으로 시작한다. 이전 방식(가로/높이)의 <code>"SDim"</code> / <code>"SDm2"</code> 블록은 무시된다 (CRC 에러를 내지 않음).</li>
+<li>기존 저장 함수들은 4KB 전체를 읽고 → 고치고 → 다시 쓰는 방식이라 이 영역을 지우지 않는다. 컴파일 때 구조체 크기가 <code>Reserved</code> 를 넘으면 에러가 나도록 검사해 두었다.</li>
+<li>저장 시점: 7번 칸 입력 성공 직후 또는 5번 칸 = 2(삭제) 직후. 값이 이전과 같으면 플래시를 쓰지 않는다.</li>
+<li>Vexi 랙/셀/스테이션/금지랙을 다시 내려받거나 랙환경을 Clear 하면 <code>RackSetting_InitFull()</code> 이 다시 호출되어 저장된 점유 값으로 구간을 다시 계산한다.</li>
+</ul>
+
+
+<!-- ====================================================================== -->
+<h2 id="s6">6. 로그 읽는 법과 스위치(매크로)</h2>
+<table>
+<tr><th style="width:28%">매크로</th><th style="width:14%">기본값</th><th>설명</th></tr>
+<tr><td><code>RACKSETTING_LOG</code> (<code>RackSetting.c</code>)</td><td>1</td><td>로그(<code>printf</code>, UART4 115200) 켜기/끄기. 기존 <code>DEBUG_MSG</code> 는 <code>TEST_DESK_MODE_FLAG</code>(사무실 테스트) 안에서만 켜져서 현장 모드에서는 로그가 안 나오기 때문에 따로 분리했다</td></tr>
+<tr><td><code>RACKSETTING_SHADOW_COMPARE</code> (<code>RackSetting.c</code>)</td><td>1</td><td>섀도 비교 켜기/끄기 (아래)</td></tr>
+<tr><td><code>RACKSETTING_MANUAL_FUNC</code> (<code>dev_SRM.h</code>)</td><td>0</td><td>1 이면 수동 운전에 새 함수 <code>_REV_PCE</code> 사용 (4-1)</td></tr>
+</table>
+
+<h3>섀도 비교 (기존 번호 vs 정렬 배열 번호)</h3>
+<p>기존 코드는 <code>Check_Travel_Hoist_Position_State()</code> 에서 순서표와 하드코딩으로 <code>PosFork1.St_No / Bay_No / Level_No</code> 를 구한다. <b>새 정렬 배열 판정(<code>RackSetting_Locate</code>)이 기존과 같은 번호를 내는지</b> 현장에서 로그로만 비교한다. 장비 동작은 바꾸지 않는다.</p>
+<ul>
+<li>비교 조건: 주행/승강이 <b>모두 멈춰 있을 때</b>, 주행 위치가 수동 범위 ±200mm 안일 때. 좌/우는 <code>Move_PosFlag</code> 로 정함(좌 아니면 우, NONE 은 좌). 허용오차는 <code>m_ExtSEnv2</code> 값 또는 기본값.</li>
+<li>스테이션 위에서는 스테이션 번호만 비교하고, 같은 불일치는 <b>한 번만</b> 출력한다.</li>
+<li>불일치 로그: <code>[RackSetting] SHADOW DIFF side=1 trav=3010 lift=1500 | old St0 Bay3 Lv2 | new St0 Bay3 Lv3 | diff 12/34</code></li>
+<li>한 줄도 안 나오면 비교한 위치들에서 기존 번호와 모두 같다는 뜻이다. 불일치가 나오는 위치에서 어느 쪽이 맞는지 보고, 기존 번호를 새 판정으로 바꿀지 결정한다.</li>
+</ul>
+
+
+<!-- ====================================================================== -->
+<h2 id="s7">7. 시험 체크리스트 · 되돌리는 방법</h2>
+
+<h3>7-1. 점유 범위 기능 (DEBUG 창)</h3>
+<table>
+<tr><th style="width:5%">#</th><th>확인 항목</th></tr>
+<tr><td>1</td><td>점유를 하나도 저장하지 않은 상태에서 기존 작업 생성/금지랙 동작이 이전과 같은가</td></tr>
+<tr><td>2</td><td>Setup 모드에서 4번 칸 <code>1001</code> → 로그 <code>edit start St1 Side=...</code> 의 좌/우가 Vexi 포크 부호와 맞는가</td></tr>
+<tr><td>3</td><td>5 → 6 → 7번 칸 입력으로 <code>... range ... saved.</code> 가 나오고 전원 재시작 후에도 값이 남는가</td></tr>
+<tr><td>4</td><td>무효값(0, 300001, 시작=끝, 축 미기입)에서 <code>ALARM</code> 이 나오고 저장되지 않는가</td></tr>
+<tr><td>5</td><td>주행/승강 두 축 저장 후 해당 칸 작업 생성이 금지칸처럼 거부되는가, 닿기만 한 칸은 거부되지 않고 <code>WARNING</code> 이 나오는가</td></tr>
+<tr><td>6</td><td>편집 후 4번 칸 <code>0</code> → 5번 칸을 눌렀을 때 원래 브레이크 동작이 그대로인가</td></tr>
+<tr><td>7</td><td>5번 칸 = 2 (삭제) 후 해당 칸이 다시 정상이 되는가</td></tr>
+</table>
+
+<h3>7-2. 수동 운전 새 함수 (<code>RACKSETTING_MANUAL_FUNC = 1</code> 로 빌드)</h3>
+<table>
+<tr><th style="width:5%">#</th><th>확인 항목</th></tr>
+<tr><td>1</td><td>저속 전진/후진 정지 순서: 베이 → 스테이션 → 다음 베이 (막힌 베이 건너뜀), 수동 시작/끝에서도 서는가</td></tr>
+<tr><td>2</td><td>저속 상승/하강 순서: 레벨 → 스테이션 높이(화물 있음 = 상위치, 없음 = 하위치) → 다음 레벨, 막힌 레벨 건너뜀</td></tr>
+<tr><td>3</td><td>수동 시작/끝을 벗어나는 명령이 기존처럼 이동하지 않는가</td></tr>
+<tr><td>4</td><td>중속 이동과 강제 모드가 기존과 같은 속도로 동작하는가</td></tr>
+<tr><td>5</td><td>포크 진출 중 승강과 위치제어 모드(9300)가 기존과 같은가</td></tr>
+<tr><td>6</td><td>기존 사이트별 함수와 새 함수의 정지 위치가 어디서 달라지는지 (4-5 표 외에 예상 못한 차이가 있는지)</td></tr>
+</table>
+
+<h3>7-3. 되돌리는 방법</h3>
+<ul>
+<li><b>수동 운전 새 함수 끄기</b>: <code>RACKSETTING_MANUAL_FUNC</code> 를 <code>0</code> 으로 (기본값). 기존 사이트별 함수가 그대로 선택된다.</li>
+<li><b>로그 끄기</b>: <code>RACKSETTING_LOG</code> 를 <code>0</code>, <code>RACKSETTING_SHADOW_COMPARE</code> 를 <code>0</code>.</li>
+<li><b>점유 값 지우기</b>: 스테이션마다 5번 칸 = 2. 모든 스테이션이 점유 없음이면 기존 금지랙 동작과 같다.</li>
+<li><b>기능 전체 제거</b>: <code>com_tml.c</code> 의 <code>RackSetting_FuncCtrl</code> 호출, <code>dev_SRM.c</code> 의 연결 호출(<code>Check_Prohibit_Rack</code> 끝, <code>HasStationBlock</code> 조기 반환 3곳, <code>ShadowCompare</code>, 선택부 <code>#if</code>), <code>RackSetting.c</code> 를 빌드에서 제외하고 새 함수 두 개를 삭제하면 이전 상태다. 플래시의 806바이트는 다른 데이터가 쓰는 영역이 아니므로 남아 있어도 무방하다.</li>
+</ul>
+
+
+<!-- ====================================================================== -->
+<h2 id="s8">8. 아직 확인되지 않았거나 구현되지 않은 것</h2>
+<table>
+<tr><th style="width:34%">항목</th><th>상태</th></tr>
+<tr><td>새 수동 함수의 <b>실기 / 시뮬레이션 검증</b></td><td><span class="tag o">미확인</span> 컴파일(경고 없음)만 확인. 스위치 0 / 1 모두 컴파일됨</td></tr>
+<tr><td>점유 범위 입력과 금지칸 판정의 실기 검증, 섀도 비교 로그 분석</td><td><span class="tag o">미확인</span></td></tr>
+<tr><td>Vexi 에 "지금이 상위치 정위치인지 하위치 정위치인지" 표시</td><td><span class="tag o">미확인</span> 상/하위치 정위치 비트(<code>Position1.Bit.LiftUp_* / LiftDown_*</code>)는 코드에 이미 있다. 이 값이 현재 Vexi 화면으로 전달되는지는 확인하지 못했다.</td></tr>
+<tr><td><code>PosFork1.St_No / Bay_No / Level_No</code> 를 <code>RackSetting_Locate</code> 로 대체</td><td><span class="tag r">미구현</span> 섀도 비교 결과를 보고 결정</td></tr>
+<tr><td>포크 진출 중 승강, 셀 오프셋 조회의 기존 번호 의존 제거</td><td><span class="tag r">미구현</span> (위 항목과 함께)</td></tr>
+<tr><td>스테이션 점유 변경 시 Vexi 알람 표시</td><td><span class="tag r">미구현</span> 현재는 디버그 로그만</td></tr>
+<tr><td>스테이션 정위치를 다시 티칭했을 때 점유 값 자동 이동</td><td><span class="tag r">미구현</span> 입력값이 절대 위치라서 해당 스테이션은 다시 입력해야 함</td></tr>
+<tr><td>9300 위치제어 모드(Vexi 이동 명령)</td><td>의도적으로 <b>제한하지 않음</b> — 지정한 위치로 무조건 이동 (스테이션/막힌 칸 무관)</td></tr>
+</table>
+
+<div class="note"><b>관련 문서</b><br>
+· 랙·셀·스테이션 설정 해설서: <a href="../rack_setting/index.html"><code>docs/manual/rack_setting/index.html</code></a><br>
+· 정위치 판정과 정위치 비트: <a href="../rack_setting/06_실시간위치판정과_정위치비트.html"><code>06_실시간위치판정과_정위치비트.html</code></a><br>
+· 수동 운전 영향도: <a href="../rack_setting/07_크레인제어로직_영향도_자동_수동_안전.html"><code>07_크레인제어로직_영향도_자동_수동_안전.html</code></a><br>
+· Developer 입력칸(0x14)과 위치제어 모드: <a href="../function_analysis/07_예제_상위치하위치_위치제어모드.html"><code>07_예제_상위치하위치_위치제어모드.html</code></a></div>
 
 </body></html>

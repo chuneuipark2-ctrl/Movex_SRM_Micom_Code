@@ -22640,6 +22640,316 @@ INT32S Ctr_Trav_Manual_Pos_Site_4(INT08U nAction)
 	return nPosition;
 }
 
+// ======================================================================================
+// RackSetting 기반 수동 주행 (사이트별 함수를 대체하기 위한 새 함수)
+//   Ctr_Trav_Manual_Pos_Site_4 의 골격(Setup 모드/수동 모드 구분, 속도 선택, 셀 오프셋, 범위 검사, 모터 명령)을
+//   그대로 복사했고, 다음 부분만 다르다. 기존 사이트별 함수는 수정하지 않았다.
+//   1) 저속 전진/후진(1, 2)의 "다음/이전에 설 위치" 찾기: m_pgmEnv.PosSeq_X_* 배열 대신 RackSetting_StepBay()
+//      - 서는 곳 = 막히지 않은 베이, 스테이션 정위치, 수동 시작/끝 위치 (막힌 베이 = 금지랙 + 스테이션 점유 칸)
+//   2) 수동 모드의 시작/끝 위치(nStart_pos / nEnd_pos, 중속 이동 목표): 같은 정렬 배열의 맨 앞/맨 뒤 서는 곳
+//   사이트마다 다른 부분(하드코드)이 없다. 사용: RACKSETTING_MANUAL_FUNC = 1 (dev_SRM.h)
+// ======================================================================================
+INT32S Ctr_Trav_Manual_Pos_RackSetting_REV_PCE(INT08U nAction)
+{
+	INT32S nPosition = 0;
+	INT32S nOffset = 0;
+	INT08U nVelocity_type = TRAV_VEL_MAN_L;
+	INT32S nStart_pos = 0, nEnd_pos = 0;
+
+	INT32S nDef_Trav_InPos_Offset = 0;
+	INT32S nDef_Trav_InPos_Hysteresis = 0;
+	INT32S nDef_Lift_InPos_Offset = m_ExtSEnv2.LiftDrive.InPos_Tolerance;
+	INT08U nFlag = 0;
+	INT08U nMotor = 0;
+
+	CellOffsetSTR nReadOffset;
+
+	INT08U nSideValid = 0;		// 1 = 좌/우 선택됨
+	INT08U nSide = 0;			// 0 = 좌, 1 = 우 (RackSetting.c 의 LEFT / RIGHT)
+	INT08U nSt_No = 0;
+	INT16U nBay_No = 0;
+	INT08U nLv_No = 0;
+	INT32S nStep_Pos = 0;
+	INT16U nStep_Id = 0;
+	INT08U nStep_Kind = 0;
+
+	if (Check_Available_Trav_InPostion_Tolerance())
+	{
+		nDef_Trav_InPos_Offset = m_ExtSEnv2.TravDrive.InPos_Tolerance;
+	}
+	else
+	{
+		nDef_Trav_InPos_Offset = DEF_TRAV_IN_POS_OFFSET;
+	}
+
+	if (Check_Available_Trav_InPostion_Hysteresis())
+	{
+		nDef_Trav_InPos_Hysteresis = m_ExtSEnv2.TravDrive.InPos_Hysteresis;
+	}
+	else
+	{
+		nDef_Trav_InPos_Hysteresis = DEF_TRAV_POS_HYSTERESIS;
+	}
+
+	if ((m_pgmEnv.Move_PosFlag == MOVE_POSITION_FORK1_L) || (m_pgmEnv.Move_PosFlag == MOVE_POSITION_FORK2_L))
+	{
+		nSideValid = 1;
+		nSide = 0;
+	}
+	else if ((m_pgmEnv.Move_PosFlag == MOVE_POSITION_FORK1_R) || (m_pgmEnv.Move_PosFlag == MOVE_POSITION_FORK2_R))
+	{
+		nSideValid = 1;
+		nSide = 1;
+	}
+
+	if (nSideValid)
+	{
+		// 지금 있는 레벨(금지랙 검사용)
+		RackSetting_Locate(nSide, m_St.Inv_St[INV_TRAVEL].Current_Pos, m_St.Inv_St[INV_HOIST].Current_Pos,
+			nDef_Trav_InPos_Offset, nDef_Lift_InPos_Offset, &nSt_No, &nBay_No, &nLv_No);
+	}
+
+	// 이동 가능 범위의 시작/끝 (Vexi 수동 시작/끝 위치)
+	nStart_pos = m_ExtSEnv2.TravDrive.ManualDrive.StartPos;
+	nEnd_pos = m_ExtSEnv2.TravDrive.ManualDrive.EndPos;
+
+	if ((!m_St.SRM_Mode.Bit.Setup) && nSideValid)
+	{
+		// 수동 모드 : 중속 이동 목표 = 정렬 배열의 맨 앞 / 맨 뒤 서는 곳
+		if (RackSetting_StepBay(nSide, 1, -1000000000, 0, nLv_No, &nStep_Pos, &nStep_Id, &nStep_Kind))
+		{
+			nStart_pos = nStep_Pos;
+		}
+		if (RackSetting_StepBay(nSide, 0, 1000000000, 0, nLv_No, &nStep_Pos, &nStep_Id, &nStep_Kind))
+		{
+			nEnd_pos = nStep_Pos;
+		}
+	}
+
+	nStep_Kind = RS_KIND_NONE;		// 위 맨 앞/맨 뒤 조회 결과가 남아 있지 않게 초기화 (아래 저속 이동에서 다시 채움)
+
+	if (m_St.SRM_Mode.Bit.Setup)
+	{
+		if (nAction == 0)  // Stop
+		{
+			nVelocity_type = TRAV_VEL_MAN_L;
+			nPosition = 0;
+		}
+		else if (nAction == 1)
+		{
+			nVelocity_type = TRAV_VEL_MAN_L;
+			nPosition = nEnd_pos;
+		}
+		else if (nAction == 2)	 // 저속 후진
+		{
+			nVelocity_type = TRAV_VEL_MAN_L;
+			nPosition = nStart_pos;
+		}
+		else if (nAction == 11)	// 중속 전진
+		{
+			if ((m_ExtSEnv2.TravDrive.ManualDrive.EndPos - DEF_TRAVEL_MANUAL_LOW_SPEED_MM_NOT_USE) \
+				< (m_St.Inv_St[INV_TRAVEL].Current_Pos))
+			{
+				// 중속속도로 주행중 수동 정지 시, 재진제어에 의한 오버런으로 리미트 감지할수 있음.
+				// 수동 저속으로 속도 변경
+				nVelocity_type = TRAV_VEL_MAN_L;
+			}
+			else
+			{
+				nVelocity_type = TRAV_VEL_MAN_M;
+			}
+
+			nPosition = nEnd_pos;
+		}
+		else if (nAction == 12)  // 중속 후진
+		{
+			if ((m_ExtSEnv2.TravDrive.ManualDrive.StartPos + DEF_TRAVEL_MANUAL_LOW_SPEED_MM_NOT_USE) \
+				> (m_St.Inv_St[INV_TRAVEL].Current_Pos))
+			{
+				// 중속속도로 주행중 수동 정지 시, 재진제어에 의한 오버런으로 리미트 감지할수 있음.
+				// 수동 저속으로 속도 변경
+				nVelocity_type = TRAV_VEL_MAN_L;
+			}
+			else
+			{
+				nVelocity_type = TRAV_VEL_MAN_M;
+			}
+
+			nPosition = nStart_pos;
+		}
+	}
+	else
+	{
+		// 수동 모드일대 운전
+		if (nAction == 0)  // Stop
+		{
+			nVelocity_type = TRAV_VEL_MAN_L;
+			nPosition = 0;
+		}
+		else if (nAction == 1)
+		{
+			// 저속 전진
+			(m_St.SRM_Mode.Bit.Force) ? (nVelocity_type = TRAV_VEL_FORCE) : (nVelocity_type = TRAV_VEL_MAN_L);
+
+			if (nSideValid)
+			{
+				// 지금 위치보다 앞쪽에서 가장 가까운 서는 곳 (이미 도착한 위치는 건너뜀)
+				if (RackSetting_StepBay(nSide, 1, m_St.Inv_St[INV_TRAVEL].Current_Pos,
+					nDef_Trav_InPos_Offset + nDef_Trav_InPos_Hysteresis, nLv_No, &nStep_Pos, &nStep_Id, &nStep_Kind))
+				{
+					nPosition = nStep_Pos;
+				}
+			}
+		}
+		else if (nAction == 2)	 // 저속 후진
+		{
+			(m_St.SRM_Mode.Bit.Force) ? (nVelocity_type = TRAV_VEL_FORCE) : (nVelocity_type = TRAV_VEL_MAN_L);
+
+			if (nSideValid)
+			{
+				if (RackSetting_StepBay(nSide, 0, m_St.Inv_St[INV_TRAVEL].Current_Pos,
+					nDef_Trav_InPos_Offset + nDef_Trav_InPos_Hysteresis, nLv_No, &nStep_Pos, &nStep_Id, &nStep_Kind))
+				{
+					nPosition = nStep_Pos;
+				}
+			}
+		}
+		else if (nAction == 11)	// 중속 전진
+		{
+			if (m_St.SRM_Mode.Bit.Force)
+			{
+				nVelocity_type = TRAV_VEL_FORCE;
+			}
+			else
+			{
+				if ((m_ExtSEnv2.TravDrive.ManualDrive.EndPos - DEF_TRAVEL_MANUAL_LOW_SPEED_MM_NOT_USE) \
+					< (m_St.Inv_St[INV_TRAVEL].Current_Pos))
+				{
+					// 중속속도로 주행중 수동 정지 시, 재진제어에 의한 오버런으로 리미트 감지할수 있음.
+					// 수동 저속으로 속도 변경
+					nVelocity_type = TRAV_VEL_MAN_L;
+				}
+				else
+				{
+					nVelocity_type = TRAV_VEL_MAN_M;
+				}
+			}
+
+			nPosition = nEnd_pos;
+		}
+		else if (nAction == 12)  // 중속 후진
+		{
+			if (m_St.SRM_Mode.Bit.Force)
+			{
+				nVelocity_type = TRAV_VEL_FORCE;
+			}
+			else
+			{
+				if ((m_ExtSEnv2.TravDrive.ManualDrive.StartPos + DEF_TRAVEL_MANUAL_LOW_SPEED_MM_NOT_USE) \
+					> (m_St.Inv_St[INV_TRAVEL].Current_Pos))
+				{
+					// 중속속도로 주행중 수동 정지 시, 재진제어에 의한 오버런으로 리미트 감지할수 있음.
+					// 수동 저속으로 속도 변경
+					nVelocity_type = TRAV_VEL_MAN_L;
+				}
+				else
+				{
+					nVelocity_type = TRAV_VEL_MAN_M;
+				}
+			}
+
+			nPosition = nStart_pos;
+		}
+
+		if ((nVelocity_type == TRAV_VEL_MAN_L) || (nVelocity_type == TRAV_VEL_MAN_M) \
+			|| (nVelocity_type == TRAV_VEL_FORCE) || (nVelocity_type == TRAV_VEL_CREEP))
+		{
+			if (((m_St.PosFork1.Bay_No >= 1) && (m_St.PosFork1.Bay_No <= m_ExtSEnv0.RackConfig.BayCount)) \
+				&& ((m_St.PosFork1.Level_No >= 1) && (m_St.PosFork1.Bay_No <= m_ExtSEnv0.RackConfig.LvCount)))
+			{
+				memset((INT08U*)&nReadOffset, 0, sizeof(CellOffsetSTR));
+				Read_CellOffset_Bay_Lv(m_St.PosFork1.Bay_No, m_St.PosFork1.Level_No, &nReadOffset);
+
+				switch (nAction)
+				{
+				case MANUAL_CTR_TRAV_FWD_LOW: // 저속 전진 좌측
+				case MANUAL_CTR_TRAV_RVS_LOW: // 저속 후진 좌측
+					if ((m_pgmEnv.Move_PosFlag == MOVE_POSITION_FORK1_L) \
+						|| (m_pgmEnv.Move_PosFlag == MOVE_POSITION_FORK2_L))
+					{
+						// 좌측
+						nOffset = (INT32S)nReadOffset.Trav_Left;
+					}
+					else if ((m_pgmEnv.Move_PosFlag == MOVE_POSITION_FORK1_R) \
+						|| (m_pgmEnv.Move_PosFlag == MOVE_POSITION_FORK2_R))
+					{
+						// 우측
+						nOffset = (INT32S)nReadOffset.Trav_Right;
+					}
+
+					// 서는 곳이 스테이션이거나 수동 시작/끝 위치면 셀 오프셋을 더하지 않는다 (베이일 때만)
+					if ((nStep_Kind == RS_KIND_BAY) && (nPosition != 0))
+					{
+						nPosition += nOffset;
+					}
+					break;
+				}
+			}
+		}
+	}
+
+	if (nAction == 0)
+	{
+		Motor_Move_Stop(INV_TRAVEL, nVelocity_type);
+
+		nPosition = 0;
+	}
+	else
+	{
+		if ((nPosition < m_ExtSEnv2.TravDrive.ManualDrive.StartPos) || (nPosition > m_ExtSEnv2.TravDrive.ManualDrive.EndPos))
+		{
+			nPosition = 0;
+		}
+		else
+		{
+			nFlag = 0;
+			switch (nAction)
+			{
+			case MANUAL_CTR_TRAV_FWD_LOW: // 저속 전진
+			case MANUAL_CTR_TRAV_FWD_MID: // 중속 전진
+				if (nPosition >= (m_St.Inv_St[INV_TRAVEL].Current_Pos + nDef_Trav_InPos_Offset))  nFlag = 1;
+				break;
+
+			case MANUAL_CTR_TRAV_RVS_LOW: // 저속 후진
+			case MANUAL_CTR_TRAV_RVS_MID: // 중속 후진
+				if (nPosition <= (m_St.Inv_St[INV_TRAVEL].Current_Pos - nDef_Trav_InPos_Offset))  nFlag = 1;
+				break;
+			}
+
+			if (nFlag)
+			{
+				if ((nPosition >= m_ExtSEnv2.TravDrive.ManualDrive.StartPos)
+					&& (nPosition <= m_ExtSEnv2.TravDrive.ManualDrive.EndPos)
+					&& (nPosition >= nStart_pos) && (nPosition <= nEnd_pos))
+				{
+					nMotor = Manual_Ctr_Travel(nPosition, nVelocity_type);
+				}
+			}
+			else
+			{
+				nPosition = 0;
+			}
+		}
+	}
+
+	if (nMotor != M_CTR_ERROR_NONE)
+	{
+		nPosition = 0;
+	}
+
+	return nPosition;
+}
+
 INT32S Ctr_Trav_Manual_Pos_Site_8(INT08U nAction)
 {
 	/*
@@ -25354,6 +25664,309 @@ INT32S Ctr_Lift_Manual_Pos_Site_5(INT08U nAction, INT08U nContinueFlag)
 	m_TestStatus.St[DEBUG_STR_27] = end_pos;
 	*/
 #endif
+
+	return nPosition;
+}
+
+// ======================================================================================
+// RackSetting 기반 수동 승강 (사이트별 함수를 대체하기 위한 새 함수)
+//   Ctr_Lift_Manual_Pos_Site_5 의 골격(Setup 모드/수동 모드 구분, 속도 선택, 셀 오프셋, 포크 진출 중 승강,
+//   중속 이동, 범위 검사, 모터 명령)을 그대로 복사했고, 다음 부분만 다르다. 기존 사이트별 함수는 수정하지 않았다.
+//   1) 포크 중심 상태의 저속 상승/하강(UP_LOW / DOWN_LOW): "스테이션 위 / 랙 위" 분기와 PosFork1 레벨 번호 대신
+//      RackSetting_StepLevel() 한 번으로 다음/이전에 설 높이를 찾는다.
+//      - 서는 곳 = 막히지 않은 레벨(지금 베이 기준), 스테이션 높이, 수동 시작/끝 위치
+//      - 스테이션 높이는 기존 로직처럼 화물 있음 = 상위치(LevelUpOffset), 없음 = 하위치(LevelDnOffset) 한 곳만
+//      - 레벨이면 그 칸(지금 베이, 목표 레벨)의 셀 오프셋을 더한다 (기존과 동일)
+//   2) 수동 모드의 start_pos / end_pos : Vexi 수동 시작/끝 위치 (서는 곳에 포함돼 있으므로 범위를 좁히지 않음)
+//   nContinueFlag 는 Site_5 에서도 저속 상승/하강의 랙 분기에서만 쓰였고 현재 호출하는 쪽이 0 만 넘기므로 쓰지 않는다.
+//   사이트마다 다른 부분(하드코드)이 없다. 사용: RACKSETTING_MANUAL_FUNC = 1 (dev_SRM.h)
+// ======================================================================================
+INT32S Ctr_Lift_Manual_Pos_RackSetting_REV_PCE(INT08U nAction, INT08U nContinueFlag)
+{
+	INT32S nPosition = 0;
+	INT32S nOffset = 0;
+
+	INT08U nVelocity_type = LIFT_VEL_MAN_L;
+	INT32S now_ref_pos = 0;
+	INT32S start_pos = 0, end_pos = 0;
+
+	INT32S sta_Lift_pos = 0;
+	INT08U flag = 0;
+
+	INT08U nMotor = 0;
+
+	INT32S nDef_InPos_Offset = m_ExtSEnv2.LiftDrive.InPos_Tolerance;
+	INT32S nDef_Trav_InPos_Offset = 0;
+
+	CellOffsetSTR nReadOffset;
+
+	INT08U nSide = 0;			// 0 = 좌, 1 = 우 (RackSetting.c 의 LEFT / RIGHT)
+	INT08U nSt_No = 0;
+	INT16U nBay_No = 0;
+	INT08U nLv_No = 0;
+	INT32S nStep_Pos = 0;
+	INT08U nStep_Level = 0;
+	INT08U nStep_Kind = 0;
+
+	(void)nContinueFlag;
+
+	if (Check_Available_Trav_InPostion_Tolerance())
+	{
+		nDef_Trav_InPos_Offset = m_ExtSEnv2.TravDrive.InPos_Tolerance;
+	}
+	else
+	{
+		nDef_Trav_InPos_Offset = DEF_TRAV_IN_POS_OFFSET;
+	}
+
+	if ((m_pgmEnv.Move_PosFlag == MOVE_POSITION_FORK1_R) || (m_pgmEnv.Move_PosFlag == MOVE_POSITION_FORK2_R))
+	{
+		nSide = 1;
+	}
+	else
+	{
+		nSide = 0;		// 좌측 (좌측 선택이 아니어도 기존 승강 함수처럼 좌측으로 취급)
+	}
+
+	// 수동 이동 가능 범위 = Vexi 수동 시작/끝 위치 (Setup 모드와 수동 모드 동일)
+	start_pos = m_ExtSEnv2.LiftDrive.ManualDrive.StartPos;
+	end_pos = m_ExtSEnv2.LiftDrive.ManualDrive.EndPos;
+
+	// 지금 있는 베이(막힌 레벨 건너뛰기, 셀 오프셋용)
+	RackSetting_Locate(nSide, m_St.Inv_St[INV_TRAVEL].Current_Pos, m_St.Inv_St[INV_HOIST].Current_Pos,
+		nDef_Trav_InPos_Offset, nDef_InPos_Offset, &nSt_No, &nBay_No, &nLv_No);
+
+	if (m_St.SRM_Mode.Bit.Setup)
+	{
+		if (nAction == MANUAL_CTR_LIFT_STOP)  // Stop
+		{
+			nVelocity_type = LIFT_VEL_MAN_L;
+			nPosition = 0;
+		}
+		else if (nAction == MANUAL_CTR_LIFT_UP_LOW)
+		{
+			// 저속 상승
+			nVelocity_type = LIFT_VEL_MAN_L;
+			nPosition = end_pos;
+		}
+		else if (nAction == MANUAL_CTR_LIFT_UP_MID)
+		{
+			// 중속 상승
+			if ((m_ExtSEnv2.LiftDrive.ManualDrive.EndPos - DEF_LIFT_MANUAL_LOW_SPEED_MM) \
+				< (m_St.Inv_St[INV_HOIST].Current_Pos))
+			{
+				// 중속속도로 주행중 수동 정지 시, 오버런으로 리미트 감지할수 있음
+				// 수동 저속으로 속도 변경
+				nVelocity_type = LIFT_VEL_MAN_L;
+			}
+			else
+			{
+				nVelocity_type = LIFT_VEL_MAN_M;
+			}
+
+			nPosition = end_pos;
+		}
+		else if (nAction == MANUAL_CTR_LIFT_DOWN_LOW)
+		{
+			// 저속 하강
+			nVelocity_type = LIFT_VEL_MAN_L;
+			nPosition = start_pos;
+		}
+		else if (nAction == MANUAL_CTR_LIFT_DOWN_MID)
+		{
+			// 중속 하강
+			if ((m_ExtSEnv2.LiftDrive.ManualDrive.StartPos + DEF_LIFT_MANUAL_LOW_SPEED_MM) \
+				> (m_St.Inv_St[INV_HOIST].Current_Pos))
+			{
+				// 중속속도로 주행중 수동 정지 시, 오버런으로 리미트 감지할수 있음
+				// 수동 저속으로 속도 변경
+				nVelocity_type = LIFT_VEL_MAN_L;
+			}
+			else
+			{
+				nVelocity_type = LIFT_VEL_MAN_M;
+			}
+
+			nPosition = start_pos;
+		}
+	}
+	else
+	{
+		if (nAction == MANUAL_CTR_LIFT_STOP)  // Stop
+		{
+			nVelocity_type = LIFT_VEL_MAN_L;
+			nPosition = 0;
+		}
+		else if ((nAction == MANUAL_CTR_LIFT_UP_LOW) || (nAction == MANUAL_CTR_LIFT_DOWN_LOW))	 // Move Low Speed
+		{
+			if (m_St.PosFork1.Position2.Bit.ForkCenter)
+			{
+				// 포크가 중심 상태일때, 승강 저속 상승, 하강
+				(m_St.SRM_Mode.Bit.Force) ? (nVelocity_type = LIFT_VEL_FORCE) : (nVelocity_type = LIFT_VEL_MAN_L);
+
+				// 지금 높이보다 위(아래)에서 가장 가까운 서는 곳 (이미 도착한 높이는 건너뜀)
+				if (RackSetting_StepLevel(nSide, (nAction == MANUAL_CTR_LIFT_UP_LOW) ? 1 : 0,
+					m_St.Inv_St[INV_HOIST].Current_Pos, 0, nDef_InPos_Offset, nBay_No,
+					m_St.Inv_St[INV_FORK_1].Status1.GoodsFlag_Or_MoveHome,
+					&nStep_Pos, &nStep_Level, &nStep_Kind))
+				{
+					nPosition = nStep_Pos;
+
+					if ((nStep_Kind == RS_KIND_LEVEL) && (nBay_No >= 1))
+					{
+						// 랙 레벨이면 그 칸(지금 베이, 목표 레벨)의 셀 오프셋을 더함
+						memset((INT08U*)&nReadOffset, 0, sizeof(CellOffsetSTR));
+						Read_CellOffset_Bay_Lv((INT08U)nBay_No, nStep_Level, &nReadOffset);
+
+						nOffset = (nSide == 0) ? (INT32S)nReadOffset.Lift_Left : (INT32S)nReadOffset.Lift_Right;
+						nPosition += nOffset;
+					}
+				}
+			}
+			else
+			{
+				// 포크 좌, 우정위치 진출 상태에서 승강 제어
+				(m_St.SRM_Mode.Bit.Force) ? (nVelocity_type = LIFT_VEL_FORCE) : (nVelocity_type = LIFT_VEL_LIFT_MAN_FORKOUT);
+
+				if (m_St.PosFork1.St_No > 0)
+				{
+					sta_Lift_pos = m_ExtSEnv1.StationEnv.StationSet[m_St.PosFork1.St_No - 1].InPosition.LiftPos;
+					if (nAction == MANUAL_CTR_LIFT_UP_LOW)
+					{
+						sta_Lift_pos += m_ExtSEnv1.StationEnv.StationSet[m_St.PosFork1.St_No - 1].LevelUpOffset;
+						if (m_St.Inv_St[INV_HOIST].Current_Pos < (sta_Lift_pos - nDef_InPos_Offset))
+						{
+							nPosition = sta_Lift_pos;
+						}
+						else
+						{
+							nPosition = 0;
+						}
+					}
+					else if (nAction == MANUAL_CTR_LIFT_DOWN_LOW)
+					{
+						sta_Lift_pos -= abs(m_ExtSEnv1.StationEnv.StationSet[m_St.PosFork1.St_No - 1].LevelDnOffset);
+						if (m_St.Inv_St[INV_HOIST].Current_Pos > (sta_Lift_pos + nDef_InPos_Offset))
+						{
+							nPosition = sta_Lift_pos;
+						}
+						else
+						{
+							nPosition = 0;
+						}
+					}
+				}
+				else
+				{
+					// Rack
+					if (nAction == MANUAL_CTR_LIFT_UP_LOW)
+					{
+						now_ref_pos = Get_Rack_ForkOut_Lift_Position(m_pgmEnv.Move_PosFlag, m_St.PosFork1.Level_No, 1);
+						if (m_St.Inv_St[INV_HOIST].Current_Pos < now_ref_pos)
+						{
+							nPosition = now_ref_pos;
+						}
+						else
+						{
+							nPosition = 0;
+						}
+					}
+					else if (nAction == MANUAL_CTR_LIFT_DOWN_LOW)
+					{
+						now_ref_pos = Get_Rack_ForkOut_Lift_Position(m_pgmEnv.Move_PosFlag, m_St.PosFork1.Level_No, 0);
+						if (m_St.Inv_St[INV_HOIST].Current_Pos > now_ref_pos)
+						{
+							nPosition = now_ref_pos;
+						}
+						else
+						{
+							nPosition = 0;
+						}
+					}
+				}
+			}
+		}
+		else if (nAction == MANUAL_CTR_LIFT_UP_MID)	// 중속 상승
+		{
+			if (m_St.PosFork1.Position2.Bit.ForkCenter)
+			{
+				if (m_St.SRM_Mode.Bit.Force)
+				{
+					nVelocity_type = LIFT_VEL_FORCE;
+					nPosition = end_pos;
+				}
+				else
+				{
+					nVelocity_type = LIFT_VEL_MAN_M;
+					nPosition = Get_Rack_Lift_Position_Dir(POS_FORK_1, m_pgmEnv.Move_PosFlag, m_ExtSEnv0.RackConfig.LvCount);
+				}
+			}
+			else
+			{
+				nPosition = 0;
+			}
+		}
+		else if (nAction == MANUAL_CTR_LIFT_DOWN_MID)  // 중속 하강
+		{
+			if (m_St.PosFork1.Position2.Bit.ForkCenter)
+			{
+				if (m_St.SRM_Mode.Bit.Force)
+				{
+					nVelocity_type = LIFT_VEL_FORCE;
+					nPosition = start_pos;
+				}
+				else
+				{
+					nVelocity_type = LIFT_VEL_MAN_M;
+					nPosition = Get_Rack_Lift_Position_Dir(POS_FORK_1, m_pgmEnv.Move_PosFlag, 1);
+				}
+			}
+			else
+			{
+				nPosition = 0;
+			}
+		}
+	}
+
+	if (nAction == MANUAL_CTR_LIFT_STOP)
+	{
+		Motor_Move_Stop(INV_HOIST, nVelocity_type);
+	}
+	else
+	{
+		if (nVelocity_type <= LIFT_VEL_LIFT_MAN_FORKOUT)
+		{
+			flag = 0;
+			switch (nAction)
+			{
+			case MANUAL_CTR_LIFT_UP_LOW: // 저속 상승
+			case MANUAL_CTR_LIFT_UP_MID: // 중속 상승
+				if (nPosition >= (m_St.Inv_St[INV_HOIST].Current_Pos + nDef_InPos_Offset))  flag = 1;
+				break;
+
+			case MANUAL_CTR_LIFT_DOWN_LOW: // 저속 하강
+			case MANUAL_CTR_LIFT_DOWN_MID: // 중속 하강
+				if (nPosition <= (m_St.Inv_St[INV_HOIST].Current_Pos - nDef_InPos_Offset))  flag = 1;
+				break;
+			}
+
+			if (flag)
+			{
+				if ((nPosition >= m_ExtSEnv2.LiftDrive.ManualDrive.StartPos)
+					&& (nPosition <= m_ExtSEnv2.LiftDrive.ManualDrive.EndPos)
+					&& (nPosition >= start_pos) && (nPosition <= end_pos))
+				{
+					nMotor = Manual_Control_Lift(nPosition, nVelocity_type);
+				}
+			}
+			else
+			{
+				nPosition = 0;
+			}
+		}
+	}
+
+	(void)nMotor;
 
 	return nPosition;
 }
@@ -30728,6 +31341,11 @@ void Manual_Control_Trav_Proc(void)
 
 			m_pgmEnv.Manual_Trav_Site_No = 0;
 		}
+
+#if RACKSETTING_MANUAL_FUNC
+		// 사이트별 함수 대신 RackSetting 기반 새 함수 사용 (Man_Travel_Low_Distance 등 위에서 정한 값은 그대로)
+		s_fp_Ctr_Trav_Manual_Pos = Ctr_Trav_Manual_Pos_RackSetting_REV_PCE;
+#endif
 	}
 
 	if (m_ExtSEnv2.TravDrive.ManualDrive.Torque_Alarm == 0)
@@ -31840,6 +32458,11 @@ void Manual_Control_Lift_Proc(void)
 
 			m_pgmEnv.Manual_Lift_Site_No = 0;
 		}
+
+#if RACKSETTING_MANUAL_FUNC
+		// 사이트별 함수 대신 RackSetting 기반 새 함수 사용 (Man_Hoist_Low_Distance 등 위에서 정한 값은 그대로)
+		s_fp_Ctr_Lift_Manual_Pos = Ctr_Lift_Manual_Pos_RackSetting_REV_PCE;
+#endif
 	}
 
 	if (m_ExtSEnv2.LiftDrive.ManualDrive.Torque_Alarm == 0)
