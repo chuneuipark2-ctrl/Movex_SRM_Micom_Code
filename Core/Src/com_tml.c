@@ -712,12 +712,13 @@ void rxFuncControlReq(INT08U port, TMLComPTR pCom)
 
 	pCtrl = (FuncControlSTR*)&pCom->Data[0];
 
-	// 스테이션 점유 범위(가로/높이) 입력 처리 (RackSetting.c).
-	// 처리했으면 Index 를 0 으로 바꿔 아래 switch(시뮬레이션/실기 둘 다 case 0 없음)에 걸리지 않게 함
+#if TEST_PCE_RACKSETTING		//261209_PCE 추가
+	//261209_PCE 추가 — 스테이션 점유 범위 입력 처리
 	if (RackSetting_FuncCtrl(pCtrl->Index, pCtrl->Value))
 	{
 		pCtrl->Index = 0;
 	}
+#endif		//261209_PCE 추가
 
 #if DEBUG_INVERTER_SIMULATION
 	switch (pCtrl->Index)
@@ -3492,7 +3493,9 @@ void rxRackEnvSet(INT08U port, TMLComPTR pCom)
 #endif
 		Set_Rack_Config(pCtrl);
 		//Create_Reference_Position();
-		RackSetting_InitFull();
+#if TEST_PCE_RACKSETTING		//261209_PCE 추가
+		RackSetting_InitFull();		//261209_PCE 추가
+#endif		//261209_PCE 추가
 	}
 
 	clearTxBuf(port);
@@ -3855,7 +3858,9 @@ void rxCellEnvSet(INT08U port, TMLComPTR pCom)
 		Set_Rack_Config(&nWrite_RackCfg);
 
 		Create_Reference_Position();
-		RackSetting_InitFull();
+#if TEST_PCE_RACKSETTING		//261209_PCE 추가
+		RackSetting_InitFull();		//261209_PCE 추가
+#endif		//261209_PCE 추가
 	}
 
 	wait1ms(100);
@@ -4113,7 +4118,9 @@ void rxStationEnvSet(INT08U port, TMLComPTR pCom)
 		Set_Station_Config(&nWriteBuf);
 
 		Create_Reference_Position();
-		RackSetting_InitFull();
+#if TEST_PCE_RACKSETTING		//261209_PCE 추가
+		RackSetting_InitFull();		//261209_PCE 추가
+#endif		//261209_PCE 추가
 	}
 }
 
@@ -4186,7 +4193,9 @@ void rxProhibitRackEnvSet(INT08U port, TMLComPTR pCom)
 	if (!error)
 	{
 		Set_ProhibitRack_Config(pCtrl);
-		RackSetting_InitFull();
+#if TEST_PCE_RACKSETTING		//261209_PCE 추가
+		RackSetting_InitFull();		//261209_PCE 추가
+#endif		//261209_PCE 추가
 	}
 }
 
@@ -4365,7 +4374,12 @@ void rxRackEnvInitializeSet(INT08U port, TMLComPTR pCom)
 	sendTxBuf(port);
 
 	if (is_reset)	controlCpuReset();
-	else if (!error)	RackSetting_InitFull();		// 리셋 없이 Station/금지랙만 지운 경우 복사본 갱신
+	else if (!error)
+	{
+#if TEST_PCE_RACKSETTING		//261209_PCE 추가
+		RackSetting_InitFull();		//261209_PCE 추가
+#endif		//261209_PCE 추가
+	}
 }
 
 /**

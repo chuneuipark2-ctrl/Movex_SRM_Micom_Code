@@ -599,8 +599,7 @@ INT08U Check_RackEnv_Config()
 	}
 	else
 	{
-		if ((m_ExtSEnv0.RackConfig.BayCount) \
-			&& (m_ExtSEnv0.RackConfig.LvCount))
+		if ((m_ExtSEnv0.RackConfig.BayCount) && (m_ExtSEnv0.RackConfig.LvCount))
 		{
 			nResult = 1;
 		}

@@ -395,7 +395,9 @@ void Load_ExtFlash_Setting()
 		*/
 
 		Create_Reference_Position();
-		RackSetting_InitFull();
+#if TEST_PCE_RACKSETTING		//261209_PCE 추가
+		RackSetting_InitFull();		//261209_PCE 추가
+#endif		//261209_PCE 추가
 
 		//HT100_Param_List_Init();
 	}

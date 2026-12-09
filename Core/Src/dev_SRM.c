@@ -14955,8 +14955,6 @@ void Check_Travel_Hoist_Position_State()
 	INT32S nHomePos_Trav = 0;
 	INT32S nHomePos_Lift = 0;
 
-	// 기존 번호(이 함수가 0으로 지우기 전)와 정렬 배열 번호를 비교만 함 (동작에 영향 없음)
-	RackSetting_ShadowCompare();
 
 	if (checkFusingString((INT08U*)m_ExtSEnv.mDevice.ProjectID.ProjectNo, (INT08U*)HANKOOK_TIRE_TP2, 6) == 0)
 	{
@@ -15182,6 +15180,18 @@ void Check_Travel_Hoist_Position_State()
 			}
 		}
 	}
+#if TEST_PCE_RACKSETTING		//261209_PCE 추가
+	else if ((m_St.PosFork1.Bay_No == 0) || (m_St.PosFork1.Level_No == 0))
+	{
+		//261209_PCE 추가 — 스테이션도 아니고 베이/레벨 번호도 없는 위치 : 정위치 아님 (BayPos[-1] 읽기 방지)
+		m_St.PosFork1.Position1.Bit.Trav_Left = 0;
+		m_St.PosFork1.Position1.Bit.Trav_Right = 0;
+		m_St.PosFork1.Position1.Bit.LiftUp_Left = 0;
+		m_St.PosFork1.Position1.Bit.LiftDown_Left = 0;
+		m_St.PosFork1.Position1.Bit.LiftUp_Right = 0;
+		m_St.PosFork1.Position1.Bit.LiftDown_Right = 0;
+	}
+#endif
 	else
 	{
 		// Check Rack InPosition State
@@ -15661,6 +15671,111 @@ void Check_Trav_Lift_Position_No_Site_Blank(void)
 	NOP;
 }
 
+#if TEST_PCE_RACKSETTING		//261209_PCE 추가
+//261209_PCE 추가 — 현재 위치 판정 (RackSetting)
+// 현재 위치 판정 (모든 프로젝트 공용) : RackSetting.c 의 정렬 배열(Vexi 정위치 복사본)로 스테이션/베이/레벨 번호를 구한다.
+//   - 사이트별 함수(Site_5 ~ 17)가 하드코딩 표로 하던 일을 RackSetting_Locate() 로 대신한다.
+//   - 번호를 정한 뒤의 정위치(In Position) 판정은 기존 Check_Travel_Hoist_Position_State() 를 그대로 쓴다.
+//   - 좌/우 구분은 기존과 같은 기준(Move_PosFlag). 스테이션은 쪽과 상관없이 좌/우 모두 확인한다.
+void Check_Trav_Lift_Position_No_RackSetting(void)
+{
+	static INT32U s_UpdateTimer;
+
+	INT32S nTrav_CurPos = 0, nLift_CurPos = 0;
+	INT32S nTrav_Tol = 0, nLift_Tol = 0;
+	INT32S nTrav_Hys = 0, nLift_Hys = 0;
+
+	INT08U nSide = 0;
+	INT08U nSt_No = 0;
+	INT08U nLv_No = 0;
+	INT16U nBay_No = 0;
+
+	INT08U nSt_Other = 0;
+	INT08U nLv_Other = 0;
+	INT16U nBay_Other = 0;
+
+	if (m_pgmEnv.SRM_Machine_State < SRM_MACHINE_MANUAL)	return;
+
+	Check_Travel_Hoist_Motor_State();
+
+	if (getCalcTimer1ms(s_UpdateTimer) <= 10)	return;
+	s_UpdateTimer = m_pgmEnv.timer1ms;
+
+	nTrav_CurPos = m_St.Inv_St[INV_TRAVEL].Current_Pos;
+	nLift_CurPos = m_St.Inv_St[INV_HOIST].Current_Pos;
+
+	if ((nTrav_CurPos < (m_ExtSEnv2.TravDrive.ManualDrive.StartPos - 200)) \
+		|| (nTrav_CurPos > (m_ExtSEnv2.TravDrive.ManualDrive.EndPos + 200)))
+	{
+		// 수동 주행 범위 밖
+		m_St.PosFork1.St_No = 0;
+		m_St.PosFork1.Bay_No = 0;
+		m_St.PosFork1.Level_No = 0;
+		m_St.PosFork1.Row_ID = 0;
+	}
+	else
+	{
+		// 정위치로 인정하는 거리 (스테이션은 정위치 판정과 같은 히스테리시스까지 넓혀서 인식)
+		nTrav_Tol = Check_Available_Trav_InPostion_Tolerance() ? (INT32S)m_ExtSEnv2.TravDrive.InPos_Tolerance : DEF_TRAV_IN_POS_OFFSET;
+		nLift_Tol = Check_Available_Lift_InPostion_Tolerance() ? (INT32S)m_ExtSEnv2.LiftDrive.InPos_Tolerance : DEF_LIFT_IN_POS_OFFSET;
+		nTrav_Hys = Check_Available_Trav_InPostion_Hysteresis() ? (INT32S)m_ExtSEnv2.TravDrive.InPos_Hysteresis : DEF_TRAV_POS_HYSTERESIS;
+		nLift_Hys = Check_Available_Lift_InPostion_Hysteresis() ? (INT32S)m_ExtSEnv2.LiftDrive.InPos_Hysteresis : DEF_LIFT_POS_HYSTERESIS;
+
+		if ((m_pgmEnv.Move_PosFlag == MOVE_POSITION_FORK1_L) \
+			|| (m_pgmEnv.Move_PosFlag == MOVE_POSITION_FORK2_L) \
+			|| (m_pgmEnv.Move_PosFlag == MOVE_POSITION_NONE))
+		{
+			nSide = 0;		// 좌
+		}
+		else
+		{
+			nSide = 1;		// 우
+		}
+
+		if (RackSetting_Locate(nSide, nTrav_CurPos, nLift_CurPos, nTrav_Tol + nTrav_Hys, nLift_Tol + nLift_Hys,
+				&nSt_No, &nBay_No, &nLv_No))
+		{
+			if (nSt_No == 0)
+			{
+				// 반대쪽 스테이션인지 확인 (스테이션 번호만 사용)
+				RackSetting_Locate((INT08U)(nSide ^ 1), nTrav_CurPos, nLift_CurPos, nTrav_Tol + nTrav_Hys, nLift_Tol + nLift_Hys,
+					&nSt_Other, &nBay_Other, &nLv_Other);
+				nSt_No = nSt_Other;
+			}
+		}
+		else
+		{
+			// 랙 정보가 아직 준비되지 않음
+			nSt_No = 0;
+			nBay_No = 0;
+			nLv_No = 0;
+		}
+
+		m_St.PosFork1.St_No = nSt_No;
+		m_St.PosFork1.Bay_No = nBay_No;
+		m_St.PosFork1.Level_No = nLv_No;
+
+		if ((nBay_No > 0) && (nLv_No > 0))
+		{
+			if (m_St.PosFork1.Row_ID == 0)
+			{
+				if (nSide == 0)
+				{
+					m_St.PosFork1.Row_ID = 1;
+				}
+				else
+				{
+					m_St.PosFork1.Row_ID = (m_ExtSEnv.Machine.mType.Fork_Type == FORK_TYPE_SINGLE_DEEP) ? 2 : 4;
+				}
+			}
+		}
+	}
+
+	RackSetting_ApplyInPositionBits();		//261209_PCE 추가 — JudgeInPosition→m_St (본문은 호출만)
+}
+#endif		//261209_PCE 추가 TEST_PCE_RACKSETTING
+
+// 기존 현장별 위치 판정 (유지, TEST=0 때 사용)
 void Check_Trav_Lift_Position_No_Site_5(void)
 {
 	// m_pgmEnv.Pos_X_Left, m_pgmEnv.Pos_Y_Left, StationNo
@@ -22052,6 +22167,13 @@ void Check_Trav_Lift_Position_No_Site_17(void)
 	}
 }
 
+//261209_PCE 추가 — TEST_PCE_RACKSETTING=1 이면 RackSetting, 0 이면 현장별 Site_N (현장 코드 유지)
+#if TEST_PCE_RACKSETTING		//261209_PCE 추가
+#define SITE_POSITION_FUNC(n)		Check_Trav_Lift_Position_No_RackSetting
+#else
+#define SITE_POSITION_FUNC(n)		Check_Trav_Lift_Position_No_Site_##n
+#endif		//261209_PCE 추가
+
 void Check_Trav_Lift_Postion_State_Proc(void)
 {
 	static INT08U s_Init = 0;
@@ -22073,7 +22195,7 @@ void Check_Trav_Lift_Postion_State_Proc(void)
 				|| checkFusingString((INT08U*)m_ExtSEnv.mDevice.ProjectID.ProjectNo, (INT08U*)TEST_PCE, 6)==0)
 		{
 			// 
-			s_fpPosition = Check_Trav_Lift_Position_No_Site_5;
+			s_fpPosition = SITE_POSITION_FUNC(5);
 			s_fpForkEnable = Check_Fork_Out_Enable_State;
 
 			m_pgmEnv.Project_Site_No = 5;
@@ -22097,7 +22219,7 @@ void Check_Trav_Lift_Postion_State_Proc(void)
 				|| (m_ExtSEnv.mDevice.ProjectID.Group_ID == HANKOOK_TIRE_TP2_TBR_INNER)
 				)
 			{
-				s_fpPosition = Check_Trav_Lift_Position_No_Site_8;
+				s_fpPosition = SITE_POSITION_FUNC(8);
 				s_fpForkEnable = Check_Fork_Out_Enable_State;
 
 				m_pgmEnv.Project_Site_No = 8;
@@ -22105,42 +22227,42 @@ void Check_Trav_Lift_Postion_State_Proc(void)
 			else if ((m_ExtSEnv.mDevice.ProjectID.Group_ID == HANKOOK_TIRE_TP2_PCR_STEEL_ROLL) \
 				|| (m_ExtSEnv.mDevice.ProjectID.Group_ID == HANKOOK_TIRE_TP2_PCR_TEXTILE_ROLL))
 			{
-				s_fpPosition = Check_Trav_Lift_Position_No_Site_9;
+				s_fpPosition = SITE_POSITION_FUNC(9);
 				s_fpForkEnable = Check_Fork_Out_Enable_State;
 
 				m_pgmEnv.Project_Site_No = 9;
 			}
 			else if (m_ExtSEnv.mDevice.ProjectID.Group_ID == HANKOOK_TIRE_TP2_PCR_GT_LOT4)
 			{
-				s_fpPosition = Check_Trav_Lift_Position_No_Site_10;
+				s_fpPosition = SITE_POSITION_FUNC(10);
 				s_fpForkEnable = Check_Fork_Out_Enable_State_1;
 
 				m_pgmEnv.Project_Site_No = 10;
 			}
 			else if (m_ExtSEnv.mDevice.ProjectID.Group_ID == HANKOOK_TIRE_TP2_PCR_GT_LOT3)
 			{
-				s_fpPosition = Check_Trav_Lift_Position_No_Site_11;
+				s_fpPosition = SITE_POSITION_FUNC(11);
 				s_fpForkEnable = Check_Fork_Out_Enable_State_1;
 
 				m_pgmEnv.Project_Site_No = 11;
 			}
 			else if (m_ExtSEnv.mDevice.ProjectID.Group_ID == HANKOOK_TIRE_TP2_PCR_GT_LOT2)
 			{
-				s_fpPosition = Check_Trav_Lift_Position_No_Site_15;
+				s_fpPosition = SITE_POSITION_FUNC(15);
 				s_fpForkEnable = Check_Fork_Out_Enable_State_1;
 
 				m_pgmEnv.Project_Site_No = 15;
 			}
 			else if (m_ExtSEnv.mDevice.ProjectID.Group_ID == HANKOOK_TIRE_TP2_PCR_GT_LOT1)
 			{
-				s_fpPosition = Check_Trav_Lift_Position_No_Site_16;
+				s_fpPosition = SITE_POSITION_FUNC(16);
 				s_fpForkEnable = Check_Fork_Out_Enable_State_1;
 
 				m_pgmEnv.Project_Site_No = 16;
 			}
 			else if ((m_ExtSEnv.mDevice.ProjectID.Group_ID == HANKOOK_TIRE_TP2_PCR_MOLD))
 			{
-				s_fpPosition = Check_Trav_Lift_Position_No_Site_12;
+				s_fpPosition = SITE_POSITION_FUNC(12);
 
 				if (m_ExtSEnv.mDevice.ProjectID.Device_ID == 2)
 				{
@@ -22155,7 +22277,7 @@ void Check_Trav_Lift_Postion_State_Proc(void)
 			}
 			else if ((m_ExtSEnv.mDevice.ProjectID.Group_ID == HANKOOK_TIRE_TP2_TBR_MOLD))
 			{
-				s_fpPosition = Check_Trav_Lift_Position_No_Site_13;
+				s_fpPosition = SITE_POSITION_FUNC(13);
 
 				s_fpForkEnable = Check_Fork_Out_Enable_State;
 
@@ -22163,14 +22285,14 @@ void Check_Trav_Lift_Postion_State_Proc(void)
 			}
 			else if (m_ExtSEnv.mDevice.ProjectID.Group_ID == HANKOOK_TIRE_TP2_TBR_SIDEWALL)
 			{
-				s_fpPosition = Check_Trav_Lift_Position_No_Site_17;
+				s_fpPosition = SITE_POSITION_FUNC(17);
 				s_fpForkEnable = Check_Fork_Out_Enable_State;
 
 				m_pgmEnv.Project_Site_No = 17;
 			}
 			else
 			{
-				s_fpPosition = Check_Trav_Lift_Position_No_Site_8;
+				s_fpPosition = SITE_POSITION_FUNC(8);
 				s_fpForkEnable = Check_Fork_Out_Enable_State;
 
 				m_pgmEnv.Project_Site_No = 20;
@@ -22178,11 +22300,16 @@ void Check_Trav_Lift_Postion_State_Proc(void)
 		}
 		else
 		{
-			s_fpPosition = Check_Trav_Lift_Position_No_Site_Blank;
+			s_fpPosition = SITE_POSITION_FUNC(Blank);
 			s_fpForkEnable = Check_Fork_Out_Enable_State_Blank;
 
 			m_pgmEnv.Project_Site_No = 0;
 		}
+
+#if TEST_PCE_RACKSETTING		//261209_PCE 추가
+		//261209_PCE 추가 — Site_No 는 DEBUG용으로 유지, 포크 인가는 RackSetting 통합 함수만 사용
+		s_fpForkEnable = RackSetting_CheckForkOutEnable;
+#endif		//261209_PCE 추가
 	}
 	else
 	{
@@ -22647,9 +22774,9 @@ INT32S Ctr_Trav_Manual_Pos_Site_4(INT08U nAction)
 //   1) 저속 전진/후진(1, 2)의 "다음/이전에 설 위치" 찾기: m_pgmEnv.PosSeq_X_* 배열 대신 RackSetting_StepBay()
 //      - 서는 곳 = 막히지 않은 베이, 스테이션 정위치, 수동 시작/끝 위치 (막힌 베이 = 금지랙 + 스테이션 점유 칸)
 //   2) 수동 모드의 시작/끝 위치(nStart_pos / nEnd_pos, 중속 이동 목표): 같은 정렬 배열의 맨 앞/맨 뒤 서는 곳
-//   사이트마다 다른 부분(하드코드)이 없다. 사용: RACKSETTING_MANUAL_FUNC = 1 (dev_SRM.h)
+//   사이트마다 다른 부분(하드코드)이 없다. 사용: TEST_PCE_RACKSETTING = 1 (dev_SRM.h) //261209_PCE 추가
 // ======================================================================================
-INT32S Ctr_Trav_Manual_Pos_RackSetting_REV_PCE(INT08U nAction)
+INT32S Ctr_Trav_Manual_Pos_RackSetting_REV_PCE(INT08U nAction)		//261209_PCE 추가
 {
 	INT32S nPosition = 0;
 	INT32S nOffset = 0;
@@ -25679,9 +25806,9 @@ INT32S Ctr_Lift_Manual_Pos_Site_5(INT08U nAction, INT08U nContinueFlag)
 //      - 레벨이면 그 칸(지금 베이, 목표 레벨)의 셀 오프셋을 더한다 (기존과 동일)
 //   2) 수동 모드의 start_pos / end_pos : Vexi 수동 시작/끝 위치 (서는 곳에 포함돼 있으므로 범위를 좁히지 않음)
 //   nContinueFlag 는 Site_5 에서도 저속 상승/하강의 랙 분기에서만 쓰였고 현재 호출하는 쪽이 0 만 넘기므로 쓰지 않는다.
-//   사이트마다 다른 부분(하드코드)이 없다. 사용: RACKSETTING_MANUAL_FUNC = 1 (dev_SRM.h)
+//   사이트마다 다른 부분(하드코드)이 없다. 사용: TEST_PCE_RACKSETTING = 1 (dev_SRM.h) //261209_PCE 추가
 // ======================================================================================
-INT32S Ctr_Lift_Manual_Pos_RackSetting_REV_PCE(INT08U nAction, INT08U nContinueFlag)
+INT32S Ctr_Lift_Manual_Pos_RackSetting_REV_PCE(INT08U nAction, INT08U nContinueFlag)		//261209_PCE 추가
 {
 	INT32S nPosition = 0;
 	INT32S nOffset = 0;
@@ -31342,10 +31469,10 @@ void Manual_Control_Trav_Proc(void)
 			m_pgmEnv.Manual_Trav_Site_No = 0;
 		}
 
-#if RACKSETTING_MANUAL_FUNC
-		// 사이트별 함수 대신 RackSetting 기반 새 함수 사용 (Man_Travel_Low_Distance 등 위에서 정한 값은 그대로)
+#if TEST_PCE_RACKSETTING		//261209_PCE 추가
+		//261209_PCE 추가 — 사이트별 대신 RackSetting 수동 주행
 		s_fp_Ctr_Trav_Manual_Pos = Ctr_Trav_Manual_Pos_RackSetting_REV_PCE;
-#endif
+#endif		//261209_PCE 추가
 	}
 
 	if (m_ExtSEnv2.TravDrive.ManualDrive.Torque_Alarm == 0)
@@ -32459,10 +32586,10 @@ void Manual_Control_Lift_Proc(void)
 			m_pgmEnv.Manual_Lift_Site_No = 0;
 		}
 
-#if RACKSETTING_MANUAL_FUNC
-		// 사이트별 함수 대신 RackSetting 기반 새 함수 사용 (Man_Hoist_Low_Distance 등 위에서 정한 값은 그대로)
+#if TEST_PCE_RACKSETTING		//261209_PCE 추가
+		//261209_PCE 추가 — 사이트별 대신 RackSetting 수동 승강
 		s_fp_Ctr_Lift_Manual_Pos = Ctr_Lift_Manual_Pos_RackSetting_REV_PCE;
-#endif
+#endif		//261209_PCE 추가
 	}
 
 	if (m_ExtSEnv2.LiftDrive.ManualDrive.Torque_Alarm == 0)
@@ -51893,8 +52020,8 @@ INT08U Check_Prohibit_Rack(CellPosSTR* ptrCell)
 
 
 
-	// Vexi 금지랙에 없으면, 스테이션이 차지한 칸인지 추가 확인 (RackSetting.c, Vexi Developer 에서 입력한 가로/높이)
-	// 스테이션 자체를 대상으로 하는 셀(Station != 0)은 제외. 입력한 점유 값이 없으면 항상 0 이라 기존과 같다.
+#if TEST_PCE_RACKSETTING		//261209_PCE 추가
+	//261209_PCE 추가 — Vexi 금지랙에 없으면 스테이션 점유 칸 추가 확인
 	if ((Result == 0) && (ptrCell->Station == 0))
 	{
 		if (RackSetting_IsStationCellRow(ptrCell->Row_ID, ptrCell->Bay_ID, ptrCell->Level_ID))
@@ -51902,6 +52029,7 @@ INT08U Check_Prohibit_Rack(CellPosSTR* ptrCell)
 			Result = 11;
 		}
 	}
+#endif		//261209_PCE 추가
 
 	return Result;
 }
@@ -51911,7 +52039,11 @@ INT08U Check_Order_Prohibit_Rack(INT08U OrderCode, ForkWorkCmdSTR* ForkWorkCmd)
 	INT08U Result = 0;
 	INT08U chk_field = 0;
 
-	if ((!m_ExtSEnv1.ProhibitRack.Count) && (!RackSetting_HasStationBlock()))		return 0;
+	if ((!m_ExtSEnv1.ProhibitRack.Count)
+#if TEST_PCE_RACKSETTING		//261209_PCE 추가
+		&& (!RackSetting_HasStationBlock())
+#endif		//261209_PCE 추가
+		)		return 0;
 
 	// bit0:from_cell, bit1:to_cell
 
@@ -51983,7 +52115,11 @@ INT08U Check_Order_Prohibit_Rack_1(INT08U OrderCode, ForkWorkCmdSTR* ForkWorkCmd
 	INT08U Result = 0;
 	INT08U chk_field = 0;
 
-	if ((!m_ExtSEnv1.ProhibitRack.Count) && (!RackSetting_HasStationBlock()))		return 0;
+	if ((!m_ExtSEnv1.ProhibitRack.Count)
+#if TEST_PCE_RACKSETTING		//261209_PCE 추가
+		&& (!RackSetting_HasStationBlock())
+#endif		//261209_PCE 추가
+		)		return 0;
 
 	// bit0:from_cell, bit1:to_cell
 
@@ -52062,7 +52198,11 @@ INT08U Check_Task_Prohibit_Rack(INT08U nTaskCmd, CellPosSTR* pCellPos)
 	//INT08U nChkCount = 0;
 	//INT08U row = 0, bay = 0, lvl = 0;
 
-	if ((!m_ExtSEnv1.ProhibitRack.Count) && (!RackSetting_HasStationBlock()))		return 0;
+	if ((!m_ExtSEnv1.ProhibitRack.Count)
+#if TEST_PCE_RACKSETTING		//261209_PCE 추가
+		&& (!RackSetting_HasStationBlock())
+#endif		//261209_PCE 추가
+		)		return 0;
 
 	//nChkCount = m_ExtSEnv1.ProhibitRack.Count;
 

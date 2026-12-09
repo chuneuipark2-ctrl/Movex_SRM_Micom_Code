@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>판단 보고 — 사이트별 판정 / 정위치 비트 / 배열vs점유 / Project_Site_No</title>
+<style>
+@page { size: A4; margin: 16mm; }
+body { font-family: "Malgun Gothic","Noto Sans KR",sans-serif; font-size: 12.5pt; line-height: 1.9;
+  letter-spacing: 0.02em; max-width: 900px; margin: 0 auto; padding: 20px 24px 80px; word-break: keep-all; color:#1a1a1a; }
+h1 { font-size: 20pt; border-bottom: 3px solid #1e3a5f; padding-bottom: 10px; }
+h2 { font-size: 15.5pt; margin-top: 36px; color:#0f3d5c; border-left: 6px solid #0e7490; padding: 6px 12px;
+  background:#f0f7fa; page-break-before: always; }
+h2.nobreak { page-break-before: auto; }
+h3 { font-size: 13pt; margin-top: 22px; border-bottom: 1px dashed #94a3b8; }
+h4 { font-size: 12pt; margin-top: 16px; color:#334155; }
+.box { padding: 12px 16px; margin: 14px 0; border-left: 5px solid #2563eb; background:#eff6ff; border-radius: 0 6px 6px 0; }
+.box.g { border-color:#16a34a; background:#f0fdf4; }
+.box.w { border-color:#d97706; background:#fffbeb; }
+.box.r { border-color:#dc2626; background:#fef2f2; }
+table { width:100%; border-collapse:collapse; margin:12px 0 18px; font-size:11pt; }
+th { background:#1e3a5f; color:#fff; padding:8px 10px; text-align:left; }
+td { border:1px solid #cbd5e1; padding:8px 10px; vertical-align:top; }
+tr:nth-child(even) td { background:#f8fafc; }
+code { font-family: Consolas,monospace; font-size:10.5pt; background:#eef2f6; padding:1px 4px; border-radius:3px; }
+pre { background:#f8fafc; border:1px solid #cbd5e1; padding:12px 14px; font-size:10pt; line-height:1.55; overflow-x:auto; }
+.meta { color:#555; font-size:10.5pt; }
+ol.loose li, ul.loose li { margin: 0.5em 0; }
+@media print { body { font-size:10.5pt; padding:0; max-width:none; } h2 { page-break-before:always; } h2.nobreak{page-break-before:auto;} }
+</style></head><body>
+
+<h1>판단 보고 — 무엇을 빼고·넣고·합칠지</h1>
+<p class="meta">대상: MX_SRM_App · <code>RackSetting.c</code> / <code>dev_SRM.c</code> · 작성: 2026-12-09<br>
+목적: 사이트별 하드코딩을 rack 모듈로 모을지 판단하기 위한 <b>사실 확인 보고서</b>. 코드는 수정하지 않음.<br>
+질문 네 가지: (1) 포크진출·DST 센서 가설 (2) 옛 정위치 비트 기준 (3) 배열 vs FROM/TO (4) Project_Site_No</p>
+
+<div class="box g"><b>한 장 요약 (먼저 읽기)</b><br>
+① 포크 진출 사이트 분기는 <b>금지랙/점유만</b>이 아니다. 정위치·화물·DST/ODST·포크 끝위치·포크 깊이 설정까지 묶여 있다. 가설은 <b>부분만 맞고 전체는 틀리다</b>.<br>
+② 정위치 비트는 “번호”와 별개로, <b>목표 mm ± 허용오차(±히스테리시스)</b>로 Trav/Lift 비트를 켠다. 목표는 스테이션이면 StationSet, 랙이면 CellConfig+셀오프셋.<br>
+③ <b>배열</b> = 정위치 점들을 낮은 순으로 줄 세운 것. <b>FROM/TO</b> = 스테이션이 칸을 얼마나 잡아먹는지(막기용). 지금은 한 줄로 합쳐져 있지 않다.<br>
+④ <b>Project_Site_No</b> = 부팅 때 프로젝트 번호로 정하는 “이 현장은 몇 번 표/함수 묶음인가” 번호. 위치함수·포크인가 함수 포인터를 고른다. (지금은 위치번호는 rack으로 덮어쓸 수 있음)</div>
+
+<ol class="toc loose">
+<li><a href="#q1">질문1 — DST/사이트 특수 = 점유+금지만인가?</a></li>
+<li><a href="#q2">질문2 — 옛 정위치 비트 판정 기준</a></li>
+<li><a href="#q3">질문3 — 배열 vs FROM/TO 구체적으로</a></li>
+<li><a href="#q4">질문4 — Project_Site_No 가 갈라놓는 것</a></li>
+<li><a href="#merge">빼고 / 넣고 / 합치기 제안</a></li>
+<li><a href="#scenes">장면별 의사결정 가이드</a></li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 class="nobreak" id="q1">1. 사이트 특수 규칙 = 점유+금지 에러만인가? → <span style="color:#b91c1c">아니다 (부분만 맞음)</span></h2>
+
+<h3>1-1. 가설을 다시 쓰기</h3>
+<p>추정: DSTL/DSTR 같은 센서 조건이 사이트마다 하드코딩되어 있고, 본질은
+“오름차순 배열에서 스테이션이 점유한 칸”과 “금지랙”에서만 에러를 내면 된다.</p>
+
+<div class="box r"><b>검증 결과: 기각 (부분적으로만 맞음)</b><br>
+금지랙·점유 칸 거절은 <b>포크 진출 검사의 마지막 문 중 하나</b>일 뿐이다.
+그 앞·옆에 <b>정위치·화물·DST/ODST·포크 끝단·포크 깊이 설정값</b> 검사가 크게 있다.
+사이트별로 다른 것도 “금지/점유 표”가 아니라 <b>함수 통째 복제본을 고르는 것</b>과
+GT LOT / 몰드2호기용 <b>예외 몇 줄</b>이다.</div>
+
+<h3>1-2. 포크 진출 검사가 실제로 보는 것 (쉬운 말)</h3>
+<p>큰 파일이 주기적으로 “지금 왼쪽으로 포크 나가도 되나 / 오른쪽으로 나가도 되나”를 갱신한다.
+결과는 대략 <code>ForkOut_Left_OK</code> / <code>ForkOut_Right_OK</code> 이다.
+안 되면 이유 번호(<code>FOUT_IMPOSSIBLE_REASON_*</code>)를 남긴다.</p>
+
+<table>
+<tr><th>순서(개념)</th><th>무엇을 보나</th><th>점유/금지와 같나?</th></tr>
+<tr><td>0</td><td>Setup/Force 모드면 그냥 허용</td><td>무관</td></tr>
+<tr><td>1</td><td>지금 <b>스테이션 위</b>인가, <b>랙 칸 위</b>인가 (St_No)</td><td>무관 (번호)</td></tr>
+<tr><td>2</td><td>주행이 목표 mm 창 안인가</td><td>무관 (정위치)</td></tr>
+<tr><td>3</td><td>승강이 상/하 목표 mm 창 안인가</td><td>무관 (정위치)</td></tr>
+<tr><td>4</td><td>하위치인데 화물 있으면 랙에서 진출 금지 등</td><td>무관 (화물)</td></tr>
+<tr><td>5</td><td>포크가 끝단(너무 나감)인가, 깊이 설정(mFEL/mFER)인가</td><td>무관</td></tr>
+<tr><td>6</td><td>DSTL/DSTR/DSTLe/DSTRe/DSTLR/DSTRR/ODST… 이중입고·선입 센서</td><td>무관 (센서)</td></tr>
+<tr><td>7</td><td>마지막으로 <code>Check_Prohibit_Rack</code> (금지랙 + <b>점유 칸</b>)</td><td><b>여기만</b> 가설과 맞음</td></tr>
+</table>
+
+<p>이유 코드 예:</p>
+<table>
+<tr><th>코드</th><th>쉬운 의미</th></tr>
+<tr><td>1</td><td>주행이 정위치가 아님</td></tr>
+<tr><td>2</td><td>승강이 정위치가 아님</td></tr>
+<tr><td>3</td><td>하위치 + 화물(랙 간섭 위험)</td></tr>
+<tr><td>4~7</td><td>DST / DSTLe / DSTLR / ODST 계열</td></tr>
+<tr><td>8~9</td><td>포크 좌/우 끝위치</td></tr>
+<tr><td>11</td><td>금지랙 (내부에서 점유 칸도 이 경로로 올 수 있음)</td></tr>
+</table>
+
+<h3>1-3. DSTL / DSTR 은 무엇인가 (쉬운 말)</h3>
+<p>현장 이름 그대로 “더블딥/이중입고 관련 감지”에 가깝습니다.
+포크를 내보낼 때 <b>그 칸에 이미 화물이 있거나(이중입고), 선입 상태</b>면 막기 위한 센서 묶음입니다.
+오름차순 배열의 “점유 FROM/TO”와 <b>다른 물리 센서</b>입니다.</p>
+<ul class="loose">
+<li><b>DSTL1 / DSTR1</b> — 좌/우 쪽 기본 DST</li>
+<li><b>DSTLe1 / DSTRe1</b> — 싱글딥 등에서 추가 DST</li>
+<li><b>DSTLR1 / DSTRR1</b> — 더블딥 좌1/우1 쪽</li>
+<li><b>ODSTL1 / ODSTR1</b> — 하위치 선입(ODST) 계열</li>
+</ul>
+<p>스테이션에서는 <code>Station_DSTLR_Fault_Flag</code>가 켜진 스테이션만 이 검사를 타기도 합니다.
+즉 “모든 스테이션에 항상”이 아니라 <b>설정 플래그 + 포크 타입 + 상/하위치</b>에 따라 갈립니다.</p>
+
+<h3>1-4. 사이트별로 뭐가 다른가 (복제본 차이)</h3>
+<p>함수가 세 덩어리로 복제되어 있습니다. 안에서 Project_Site_No를 읽지 않고,
+부팅 때 <b>어느 함수를 꽂을지</b>만 고릅니다.</p>
+<table>
+<tr><th>함수</th><th>언제 쓰나</th><th>실질 차이</th></tr>
+<tr><td><code>Check_Fork_Out_Enable_State</code> (기본)</td>
+<td>쇼룸(A00002)·많은 TP2 라인 등</td>
+<td>전체 로직(정위치+DST+금지…)</td></tr>
+<tr><td><code>..._State_1</code></td>
+<td>한국타이어 TP2 GT LOT1~4</td>
+<td>싱글딥에서 포크 위치번호 ±1이면 <b>DST를 건너뛰고</b> 허용하는 완화</td></tr>
+<tr><td><code>..._State_2</code></td>
+<td>PCR 몰드 + 장치번호 2</td>
+<td>스테이션에서 <b>왼쪽 진출 강제 금지</b>, 우측만 검사</td></tr>
+<tr><td>Blank</td>
+<td>프로젝트 미매칭</td>
+<td>빈 동작</td></tr>
+</table>
+
+<div class="box w"><b>가설과 맞는 부분</b><br>
+랙 경로 맨 끝의 <code>Check_Prohibit_Rack</code> → 금지랙 + (Station==0일 때) <code>RackSetting_IsStationCellRow</code> 점유.
+이 부분은 rack 점유/금지와 <b>이미 연결</b>되어 있고, 사이트 전용이 아닙니다.</div>
+
+<div class="box r"><b>가설과 다른 부분</b><br>
+DST 센서·화물·정위치·포크 끝단은 점유 FROM/TO로 대체되지 않습니다.
+점유는 “이 Bay×Level 칸을 작업/정지로 쓰지 말자”이고,
+DST는 “지금 센서가 화물을 본다”입니다. <b>시간이 다른 정보</b>입니다
+(티칭으로 막아 둔 칸 vs 지금 이 순간 센서).</div>
+
+<h3>1-5. 그럼 rack으로 어떻게 합치나? (판단용)</h3>
+<table>
+<tr><th>덩어리</th><th>rack으로?</th><th>비고</th></tr>
+<tr><td>금지 + 점유 칸</td><td>예 (이미/강화)</td><td>공통 API로 모으면 됨</td></tr>
+<tr><td>정위치 여부</td><td>예 (아직 미이전)</td><td>목표 mm를 rack lookup</td></tr>
+<tr><td>DST/ODST/화물/끝단</td><td>부분</td><td>센서 로직은 남되, “어느 함수 복제본” 대신 <b>설정 플래그</b>로 완화/좌금지를 표현</td></tr>
+<tr><td>Setup면 무조건 OK</td><td>유지</td><td>공통</td></tr>
+</table>
+
+<p><b>결론(질문1):</b> “점유+금지 에러만 띄우면 사이트 특수 규칙이 설명된다”는 <b>틀립니다</b>.
+점유+금지는 그중 한 겹입니다. DST 등 센서 인터록은 별도로 남거나, 설정으로 흡수해야 합니다.</p>
+
+<!-- ============================================================ -->
+<h2 id="q2">2. 옛 정위치 비트 판정 기준 (아주 자세히)</h2>
+
+<h3>2-1. “번호”와 “비트”를 먼저 가르기</h3>
+<pre>① 번호: 지금 St_No / Bay_No / Level_No 몇 번인가?
+   → (지금) RackSetting_Locate 또는 옛 Site_N 표
+
+② 비트: 그 목표에 "도착했는가"? 상위치인가 하위치인가?
+   → Check_Travel_Hoist_Position_State()  ← 여기를 옛 기준이라 부름
+   → Position1.Trav_Left / Trav_Right / LiftUp_* / LiftDown_*
+   → Inv_St[].Status1.InPosition, HomePos, MaintanencePos</pre>
+
+<p>스위치로 ①만 rack으로 바꿔도, ②는 여전히 이 함수입니다.
+그래서 “번호는 맞는데 정위치 표시가 이상하다”가 날 수 있습니다.</p>
+
+<h3>2-2. 허용 창(얼마나 가까우면 정위치인가)</h3>
+<table>
+<tr><th>항목</th><th>설정값(있으면)</th><th>없으면 기본</th></tr>
+<tr><td>주행 허용</td><td>TravDrive.InPos_Tolerance</td><td>5</td></tr>
+<tr><td>승강 허용</td><td>LiftDrive.InPos_Tolerance</td><td>5</td></tr>
+<tr><td>주행 히스테리시스</td><td>TravDrive.InPos_Hysteresis</td><td>1</td></tr>
+<tr><td>승강 히스테리시스</td><td>LiftDrive.InPos_Hysteresis</td><td>1</td></tr>
+</table>
+<p>히스테리시스: 이미 “정위치임” 비트가 켜져 있으면 창을 조금 더 넓혀서,
+경계에서 비트가 깜빡이지 않게 합니다.</p>
+
+<h3>2-3. 목표가 되는 mm (스테이션 vs 랙)</h3>
+<table>
+<tr><th></th><th>주행 목표</th><th>승강 상</th><th>승강 하</th></tr>
+<tr><td><b>스테이션</b> (St_No&gt;0)</td>
+<td>StationSet[].InPosition.TravPos</td>
+<td>LiftPos + LevelUpOffset</td>
+<td>LiftPos + LevelDnOffset</td></tr>
+<tr><td><b>랙</b> (Bay/Level 있음)</td>
+<td>CellConfig_Left/Right.BayPos[Bay-1] + 셀오프셋 Trav</td>
+<td>LvPos + LevelUpOffset + 셀오프셋 Lift</td>
+<td>LvPos + LevelDnOffset + 셀오프셋 Lift</td></tr>
+</table>
+<p>셀오프셋: 그 베이·레벨만 살짝 보정하는 값(<code>Read_CellOffset_Bay_Lv</code>).
+좌 랙 / 우 랙을 <b>각각</b> 비교합니다(랙 경로).</p>
+
+<h3>2-4. 움직이는 중이면</h3>
+<p>주행 MoveFlag가 켜져 있으면 Trav 비트는 끕니다.
+승강 MoveFlag면 Lift 비트를 끕니다.
+“가는 중에는 정위치가 아니다”입니다.</p>
+
+<h3>2-5. 비트 켜는 그림 (개념)</h3>
+<pre>목표 Com = 3000, Tolerance=5, Hysteresis=1
+
+아직 비트 OFF:  인정 구간 ≈ 2995 ~ 3005
+이미 비트 ON :  인정 구간 ≈ 2994 ~ 3005  (아래쪽이 1 더 넓어지는 패턴 등)
+
+현재 위치가 구간 안 → 해당 Trav/Lift 비트 = 1
+밖 → 0</pre>
+<p>스테이션은 포크 부호로 좌/우 비트 중 어느 쪽을 켤지 정합니다.
+랙은 좌측 BayPos 창 → Trav_Left, 우측 BayPos 창 → Trav_Right를 독립으로 봅니다.</p>
+
+<h3>2-6. InPosition / Home / 정비위치</h3>
+<ul class="loose">
+<li><b>Inv Trav InPosition</b> = Trav_Left 또는 Trav_Right</li>
+<li><b>Inv Lift InPosition</b> = LiftUp/Down 좌우 중 하나</li>
+<li><b>HomePos</b> = 설정에 따라 “스테이션 N” 또는 “베이 N + 레벨1”에서 Trav+Lift 비트가 같이 있을 때</li>
+<li><b>MaintanencePos</b> = 설정된 정비 좌표 ± Tolerance (히스테리시스 없음)</li>
+</ul>
+
+<h3>2-7. rack으로 옮길 때 무엇이 “같은 기준”이어야 하나</h3>
+<p>옛 기준의 핵심은 문장이 짧습니다.</p>
+<div class="box g"><b>옛 정위치 비트 = (지금 mm 가 목표 mm 의 허용 창 안인가)</b><br>
+목표 mm 출처만 StationSet / CellConfig(+오프셋)이고,
+창 공식(허용·히스테리시스·이동중 클리어)은 공통입니다.
+rack이 <code>GetBayPos</code>/<code>GetStationLiftPos</code>로 같은 목표를 주면 비트를 rack에서 계산해도 동일해집니다.</div>
+
+<!-- ============================================================ -->
+<h2 id="q3">3. 배열 vs FROM/TO — 무엇을 말하는가 (구체적으로)</h2>
+
+<h3>3-1. 두 데이터는 질문이 다릅니다</h3>
+<table>
+<tr><th></th><th>정렬 배열 (Alignment)</th><th>FROM/TO 점유 (Sdim)</th></tr>
+<tr><td>질문에 답함</td><td>“정지·번호의 <b>점</b>이 어디인가?”</td>
+<td>“스테이션이 <b>어느 칸 영역</b>을 잡아먹나?”</td></tr>
+<tr><td>한 항목</td><td>위치 mm + 번호 + 종류(베이/스테이션)</td>
+<td>주행시작~끝, 승강시작~끝 (절대 mm)</td></tr>
+<tr><td>넣는 방법</td><td>Vexi 정위치 자동 복사</td>
+<td>사람이 DEBUG 4~7번으로 입력</td></tr>
+<tr><td>쓰는 곳</td><td>Locate, StepBay/StepLevel</td>
+<td>Is_Station_Blocked → 금지/스킵</td></tr>
+<tr><td>줄에 들어가나?</td><td>예 (오름차순 줄)</td>
+<td><b>아니오</b> (별도 구간 계산)</td></tr>
+</table>
+
+<h3>3-2. 숫자 예</h3>
+<pre>베이 정위치: B1=1000, B2=2100, B3=3100
+스테이션1 정위치 Trav=2500, Lift=1500 (상/하 오프셋 별도)
+
+[배열 주행 줄에 들어가는 것]
+  … B1@1000, B2@2100, St1@2500, B3@3100 …
+
+[FROM/TO 예: 사람이 Trav 2000~2700, Lift 1200~1800 입력]
+  → B2 영역과 St 구간이 겹치고, Lift도 어떤 레벨과 겹치면
+    그 Bay×Level 칸을 "막힘"
+  → 배열에서 St1@2500 점은 그대로 남아 Step 때 그 mm에 설 수 있음
+  → 막힌 베이 번호만 StepBay가 건너뜀</pre>
+
+<div class="box w"><b>“배열 일관성”이 미완이라는 말의 뜻</b><br>
+이상적으로는 “스테이션이 끼어 있는 줄”과 “못 쓰는 칸”이 <b>같은 규칙의 한 데이터</b>에서 나와야 합니다.
+지금은 줄(점)과 막기(구간)가 <b>두 통</b>입니다.
+그래서 점유만 넣고 정위치 점이 엉뚱하면, 막힌 칸과 서는 점이 어색해질 수 있습니다.</div>
+
+<h3>3-3. From/To “셀”과 FROM/TO “점유” 이름 주의</h3>
+<p>말이 비슷해서 헷갈립니다.</p>
+<ul class="loose">
+<li><b>작업 From/To 셀</b> = 반자동 일의 “출발 칸 / 도착 칸” (Row, Bay, Level, Station 필드)</li>
+<li><b>점유 FROM/TO</b> = DEBUG로 넣는 스테이션 점유 <b>시작 mm ~ 끝 mm</b></li>
+</ul>
+<p>앞에서 말한 “배열 vs FROM/TO”는 <b>점유 시작~끝</b> 이야기입니다.
+작업 From/To 셀은 그 칸이 막혔는지 검사할 때 점유/금지를 <b>소비</b>합니다.</p>
+
+<h3>3-4. 합칠 때 선택지 (판단용)</h3>
+<ol class="loose">
+<li><b>현상 유지</b>: 점=배열, 구간=점유. (지금)</li>
+<li><b>약한 결합</b>: Locate가 막힌 칸 번호를 내지 않게.</li>
+<li><b>강한 결합</b>: 점유 경계를 줄의 노드로 넣거나, 스테이션 span으로 Step 규칙을 바꿈 — 정책 문서 필요.</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="q4">4. Project_Site_No 가 갈라놓는다는 말</h2>
+
+<h3>4-1. 한 줄 정의</h3>
+<p><code>Project_Site_No</code>는 장비가 켜질 때 <b>한 번</b> 정해지는 숫자입니다.
+“이 프로젝트(현장)는 예전에 만들어 둔 <b>몇 번 세트</b>의 위치표·포크인가 함수를 쓸까?”를 고릅니다.</p>
+
+<pre>프로젝트 문자열(ProjectNo) + (필요시) Group_ID / Device_ID
+        ↓  Check_Trav_Lift_Postion_State_Proc 초기화
+  Project_Site_No = 5, 8, 9, 10, … 
+        ↓
+  s_fpPosition  = Site_5 또는 Site_8 …   (번호 산출 함수)
+  s_fpForkEnable = ForkEnable / _1 / _2   (포크 진출 함수)</pre>
+
+<h3>4-2. 대표 매핑 (쉬운 표)</h3>
+<table>
+<tr><th>Project_Site_No</th><th>언제</th><th>위치함수(옛)</th><th>포크인가</th></tr>
+<tr><td>5</td><td>A00002 쇼룸, TEST_PCE 등</td><td>Site_5 표</td><td>기본</td></tr>
+<tr><td>8</td><td>TP2 여러 일반 라인</td><td>Site_8</td><td>기본</td></tr>
+<tr><td>9</td><td>압연롤 등</td><td>Site_9</td><td>기본</td></tr>
+<tr><td>10~11,15~16</td><td>GT LOT4~1</td><td>Site_10 등</td><td><b>_1</b> (DST 완화)</td></tr>
+<tr><td>12</td><td>PCR 몰드</td><td>Site_12</td><td>Device2면 <b>_2</b></td></tr>
+<tr><td>13,17</td><td>TBR 몰드/사이드월</td><td>Site_13/17</td><td>기본</td></tr>
+<tr><td>0</td><td>미매칭</td><td>Blank</td><td>Blank</td></tr>
+</table>
+
+<h3>4-3. 지금 스위치와의 관계</h3>
+<ul class="loose">
+<li><code>RACKSETTING_POSITION_FUNC=1</code> → <b>위치 번호 함수</b>는 Site_N 대신 전부 rack Locate 경로.
+  그래도 <code>Project_Site_No</code> 숫자는 여전히 세팅되고, <b>포크인가 함수 선택</b>에는 쓰입니다.</li>
+<li><code>RACKSETTING_MANUAL_FUNC=1</code> → 수동은 Project_Site_No와 <b>별 스위치</b>로 REV_PCE.
+  (수동은 원래 Manual_Trav_Site_No 등으로 또 갈라짐)</li>
+<li><b>정위치 비트 함수</b>는 Project_Site_No와 무관 — 전 사이트 공통 1개.</li>
+</ul>
+
+<h3>4-4. “갈라진다”의 체감</h3>
+<p>같은 “지금 몇 베이?” 질문인데,</p>
+<ul class="loose">
+<li>Site_5는 <b>하드코딩 표</b> + 순서표 인덱스로 St/Bay/Lv를 맞춤</li>
+<li>Site_8은 부팅 때 PosSeq에서 베이 시작 인덱스를 찾아 식을 맞춤</li>
+<li>지금은 스위치로 둘 다 건너뛰고 Locate</li>
+</ul>
+<p>같은 “포크 나가도 되나?” 질문인데,</p>
+<ul class="loose">
+<li>기본 / GT용_1 / 몰드2용_2 중 하나를 <b>통째로</b> 실행</li>
+</ul>
+
+<div class="box"><b>빼거나 합칠 때</b><br>
+Project_Site_No 자체를 당장 지울 필요는 없습니다.
+먼저 <b>위치 번호</b>는 이미 rack으로 합치는 중이고,
+다음에 <b>정위치 비트</b>를 rack으로,
+그다음 <b>포크인가</b>를 “공통 뼈대 + 설정 플래그(GT완화/좌금지)”로 합치면
+Site_No는 디버그 표시·잔여 예외용으로만 남습니다.</div>
+
+<!-- ============================================================ -->
+<h2 id="merge">5. 빼고 / 넣고 / 합치기 — 판단표</h2>
+
+<table>
+<tr><th>항목</th><th>지금</th><th>제안</th><th>우선</th></tr>
+<tr><td>Site_N 번호 표</td><td>스위치1이면 컴파일 제외</td>
+<td>유지(롤백용), 런타임 미사용</td><td>—</td></tr>
+<tr><td>Locate/Step/점유</td><td>rack</td>
+<td>유지·이름 정리</td><td>진행중</td></tr>
+<tr><td>정위치 비트</td><td>옛 공통 함수+CellConfig</td>
+<td>rack lookup으로 목표 mm 통일</td><td><b>높</b></td></tr>
+<tr><td>포크인가 뼈대</td><td>3복제</td>
+<td>1뼈대 + 플래그(완화/좌금지)</td><td><b>중</b></td></tr>
+<tr><td>DST/ODST/화물/끝단</td><td>포크 함수 안</td>
+<td>남김 (점유로 대체 불가)</td><td>유지</td></tr>
+<tr><td>금지+점유</td><td>Prohibit 끝</td>
+<td>rack API로 창구 통일</td><td>중</td></tr>
+<tr><td>배열↔점유 통합</td><td>분리</td>
+<td>정책 확정 후</td><td>중~낮</td></tr>
+<tr><td>PosSeq 생성</td><td>부팅 유지</td>
+<td>위치rack 안정 후 축소</td><td>낮</td></tr>
+<tr><td>Project_Site_No</td><td>포크 선택 등에 사용</td>
+<td>포크 합친 뒤 역할 축소</td><td>나중</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="scenes">6. 장면별 — 오해 방지</h2>
+
+<h3>장면 A. “점유만 넣으면 DST 없어도 되나?”</h3>
+<p><b>안 됩니다.</b> 점유는 티칭된 영역 차단이고, DST는 실시간 화물 감지입니다.
+둘 다 필요할 수 있습니다.</p>
+
+<h3>장면 B. “rack으로 위치 바꿨으니 정위치 비트도 자동으로 새것?”</h3>
+<p><b>아닙니다.</b> 비트는 아직 옛 함수입니다. 목표 mm 출처만 같으면 결과가 비슷하고,
+어긋나면 번호와 비트가 싸웁니다.</p>
+
+<h3>장면 C. “FROM/TO를 배열에 안 넣어서 실패한 것?”</h3>
+<p>실패한 게 아니라 <b>아직 설계가 두 통</b>입니다.
+막기와 정지점을 동시에 만족시키려면 정책이 필요합니다.</p>
+
+<h3>장면 D. “Project_Site_No 지우면 사이트 코드 사라지나?”</h3>
+<p>숫자만 지운다고 복제 함수가 사라지지 않습니다.
+포인터가 가리키는 함수를 안 쓰게 만들고, 공통 구현으로 치환해야 합니다.</p>
+
+<h3>장면 E. 쇼룸(A00002) 기준으로 무엇이 활성인가</h3>
+<ul class="loose">
+<li>Project_Site_No ≈ 5</li>
+<li>위치 번호: rack Locate (스위치1)</li>
+<li>포크인가: 기본 <code>Check_Fork_Out_Enable_State</code></li>
+<li>수동: REV_PCE (스위치1)</li>
+<li>정위치 비트: 공통 옛 함수</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2>7. 체크리스트 — 합치기 전에 확인할 것</h2>
+<ol class="loose">
+<li>포크 불가 이유 로그에 1~11 중 무엇이 많은가 (현장)</li>
+<li>DST 플래그(<code>Station_DSTLR_Fault_Flag</code>)가 쇼룸에서 쓰이는가</li>
+<li>정위치 비트와 Locate 번호가 어긋나는 순간이 있는가</li>
+<li>점유 입력 후 Step이 기대대로 베이를 건너뛰는가</li>
+<li>GT/몰드 현장이 이 바이너리를 같이 쓰는가 → _1/_2 플래그 필요 여부</li>
+</ol>
+
+<div class="box g"><b>최종 답 네 줄</b><br>
+1) DST·사이트 특수 ≠ 점유+금지만이 아니다. 센서·정위치·화물이 본류다.<br>
+2) 옛 정위치 비트 = 목표 mm ± 허용(±히스), 목표는 StationSet 또는 CellConfig+오프셋.<br>
+3) 배열=정위치 점 줄, FROM/TO=칸 막기 구간. 아직 한 데이터가 아니다.<br>
+4) Project_Site_No = 현장 세트 번호로 위치함수·포크함수를 고르는 스위치. 지금은 위치는 rack이 덮고 포크는 아직 옛 선택.</div>
+
+<p class="meta">관련 코드: <code>dev_SRM.c</code> Check_Fork_Out_Enable_State* (~11767~), Check_Travel_Hoist_Position_State (~14926),
+Check_Trav_Lift_Postion_State_Proc (~22185); <code>RackSetting.c</code> Locate/Step/Sdim; <code>dev_SRM.h</code> 스위치.</p>
+
+</body></html>

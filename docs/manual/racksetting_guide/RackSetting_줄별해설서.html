@@ -1,0 +1,1720 @@
+<!DOCTYPE html><html lang='ko'><head><meta charset='utf-8'><title>MX SRM — RackSetting.c 줄별 해설서 (쉽고 자세히)</title><style>
+@page { size: A4; margin: 18mm 16mm; }
+* { box-sizing: border-box; }
+body {
+  font-family: "Malgun Gothic", "Noto Sans KR", "Apple SD Gothic Neo", sans-serif;
+  font-size: 12.5pt; line-height: 1.85; letter-spacing: 0.02em;
+  color: #1a1a1a; max-width: 920px; margin: 0 auto; padding: 24px 28px 80px;
+  word-break: keep-all;
+}
+h1 { font-size: 22pt; border-bottom: 3px solid #1e3a5f; padding-bottom: 12px; }
+h2 { font-size: 16.5pt; margin-top: 42px; color: #0f3d5c; border-left: 6px solid #0e7490;
+     padding: 6px 12px; background: #f0f7fa; page-break-before: always; }
+h2.nobreak { page-break-before: auto; }
+h3 { font-size: 13.5pt; margin-top: 26px; color: #1e293b; border-bottom: 1px dashed #94a3b8; }
+h4 { font-size: 12pt; margin-top: 18px; color: #334155; }
+.meta { color: #555; font-size: 10.5pt; margin-bottom: 18px; }
+.box { padding: 12px 16px; margin: 14px 0; border-left: 5px solid #2563eb; background: #eff6ff; border-radius: 0 6px 6px 0; }
+.box.g { border-color: #16a34a; background: #f0fdf4; }
+.box.w { border-color: #d97706; background: #fffbeb; }
+.box.r { border-color: #dc2626; background: #fef2f2; }
+table { width: 100%; border-collapse: collapse; margin: 12px 0 20px; font-size: 11pt; }
+th { background: #1e3a5f; color: #fff; padding: 8px 10px; text-align: left; }
+td { border: 1px solid #cbd5e1; padding: 8px 10px; vertical-align: top; }
+tr:nth-child(even) td { background: #f8fafc; }
+code { font-family: Consolas, "D2Coding", monospace; font-size: 10.5pt;
+       background: #eef2f6; padding: 1px 5px; border-radius: 3px; word-break: break-all; }
+.toc a { color: #0e7490; text-decoration: none; font-weight: 600; }
+.lineblock { margin: 10px 0 16px; border: 1px solid #e2e8f0; border-radius: 6px; overflow: hidden;
+             page-break-inside: avoid; }
+.lineblock .src {
+  font-family: Consolas, "D2Coding", monospace; font-size: 9.8pt; line-height: 1.45;
+  background: #1e293b; color: #e2e8f0; padding: 8px 12px; white-space: pre-wrap; word-break: break-all;
+}
+.lineblock .src .ln { color: #94a3b8; display: inline-block; min-width: 3.2em; user-select: none; }
+.lineblock .why { padding: 10px 14px; background: #fff; font-size: 11.5pt; }
+.lineblock .why b { color: #0f3d5c; }
+.fn-title { background: #0e7490; color: #fff; padding: 8px 12px; font-weight: 700; font-size: 12pt; }
+.sec-banner { background: #1e3a5f; color: #fff; padding: 14px 16px; margin: 28px 0 12px;
+              border-radius: 6px; font-size: 13pt; font-weight: 700; page-break-before: always; }
+.small { font-size: 10.5pt; color: #475569; }
+ul.loose li { margin: 0.45em 0; }
+@media print {
+  body { font-size: 10.5pt; padding: 0; max-width: none; }
+  h2 { page-break-before: always; }
+  h2.nobreak { page-break-before: auto; }
+  .lineblock { page-break-inside: avoid; }
+  a { color: inherit; text-decoration: none; }
+}
+</style></head><body><h1>MX SRM — RackSetting.c 줄별 해설서</h1><p class='meta'>대상 파일: <code>Core/Src/RackSetting.c</code> (1316줄) · 작성 목적: 코드를 다시 기억하고, 이름을 바꾸거나 덧붙이기 전에 전체 맥락을 잡기 · 전문 용어는 풀어 씀 · 브라우저에서 인쇄 → PDF 저장</p><h2 class='nobreak' id='toc'>목차</h2><ol class='toc'><li><a href='#p0'>이 문서를 읽는 법</a></li><li><a href='#p1'>이 파일이 하는 일을 한 장으로</a></li><li><a href='#p2'>다른 파일과 어떻게 이어져 있는가 (아주 자세히)</a></li><li><a href='#p2b'>장면별 연결 (전원/DEBUG/표시/수동/자동)</a></li><li><a href='#p2c'>함수마다 누가 부르는가</a></li><li><a href='#p3'>이름표(변수·함수) 쉬운 사전</a></li><li><a href='#p3b'>이름 바꾸기 체크리스트</a></li><li><a href='#p4'>줄 번호 따라가며 읽기 (본문)</a></li><li><a href='#p5'>나중에 손댈 때 주의할 점</a></li></ol><!-- 삽입용: 긴 서술 장 -->
+<h2 id='p0'>0. 이 문서를 읽는 법 (꼭 먼저)</h2>
+<div class="box g">
+<b>이 문서는 무엇을 위한가요?</b><br>
+예전에 만들어 둔 <code>RackSetting.c</code> 내용이 기억나지 않을 때,
+처음부터 다시 떠올리기 위한 <b>읽기 전용 해설서</b>입니다.
+코드를 고치기 전에 “이 파일이 무엇을 책임지는지”, “다른 파일이 어디를 건드리는지”를
+아주 천천히 잡아 두는 것이 목적입니다.
+</div>
+<p>
+문서 구조는 이렇게 되어 있습니다.
+먼저 큰 그림(이 장이 아니라 1~2장)을 읽고,
+그다음 이름 사전(3장)을 훑고,
+마지막으로 4장에서 <b>실제 소스 줄</b>을 따라가며 읽으면 됩니다.
+이름이 마음에 안 들어 바꿀 계획이 있어도, 지금은 이름 대신
+“그 상자가 무엇을 담는지”만 기억하면 됩니다.
+</p>
+<p>
+인쇄해서 PDF로 만들면 꽤 두꺼워집니다.
+한 번에 다 외울 필요는 없습니다.
+나중에 수정할 함수 이름만 목차에서 찾아 그 구간만 다시 읽어도 됩니다.
+</p>
+
+<h3>이 파일이 ‘하는 일’과 ‘하지 않는 일’을 일상으로</h3>
+<p>
+창고에 스태커크레인이 있습니다.
+베이(가로 칸), 레벨(세로 칸), 스테이션(입출고 자리)이 있습니다.
+사람이 Vexi라는 설정 프로그램으로 “1베이 정위치는 몇 mm, 스테이션1 정위치는 몇 mm”를 넣어 둡니다.
+</p>
+<p>
+예전에 프로그램은 현장마다 다른 표(Site_5, Site_8 …)를 코드 안에 박아 두고
+“지금 위치가 표의 몇 번째냐”로 번호를 맞춰 왔습니다.
+그 방식은 현장마다 함수가 갈라져서 고치기 어렵습니다.
+</p>
+<p>
+<code>RackSetting.c</code>는 그 표를 <b>데이터로 다시 줄 세운 목록</b>으로 바꾸려는 시도의 중심 파일입니다.
+Vexi에 있는 숫자를 복사해 와서, 왼쪽/오른쪽을 나누고, 위치가 낮은 것부터 줄을 세웁니다.
+그 줄로 “지금 어디 근처인가”, “수동으로 다음엔 어디에 설까”,
+“스테이션이 잡아먹은 칸은 어디인가”를 계산합니다.
+</p>
+<p>
+하지만 모터를 돌리는 명령, 화면에 비트를 그리는 일, 자동 일의 큰 흐름은
+여전히 <code>dev_SRM.c</code> 같은 큰 파일이 합니다.
+이 파일은 <b>판단용 계산기</b>에 가깝습니다.
+계산기가 틀린 숫자를 주면 큰 파일이 그대로 잘못된 판단을 하게 되므로,
+여기를 고칠 때는 “누가 이 결과를 받아 쓰는가”를 항상 같이 봐야 합니다.
+</p>
+
+<h3>두 가지 데이터가 섞여 있다는 점 (가장 중요)</h3>
+<table>
+<tr><th>데이터</th><th>어디서 오나</th><th>어디에 쓰이나</th></tr>
+<tr><td>정위치 한 점<br>(베이/레벨/스테이션 티칭값)</td>
+<td>Vexi → 장비 플래시 → 이 파일이 복사</td>
+<td>정렬 목록, Locate(지금 번호), Step(다음에 설 점),
+정위치 비트 계산의 ‘목표 mm’ 원천(아직은 큰 파일이 CellConfig를 직접 보기도 함)</td></tr>
+<tr><td>점유 시작~끝<br>(스테이션이 칸을 얼마나 차지하는지)</td>
+<td>사람이 DEBUG 창 4~7번에 입력 → 이 파일이 별도 플래시 칸에 저장</td>
+<td>그 구간에 걸린 베이×레벨 칸을 ‘쓰지 말 칸’으로 취급.
+수동에서 그 베이를 건너뜀. 자동 일이 그 칸을 목적지로 오면 거절.</td></tr>
+</table>
+<div class="box w">
+<b>헷갈리기 쉬운 점</b><br>
+점유 시작~끝을 넣었다고 해서, 정렬 목록에 “구간 전체”가 들어가지는 <b>않습니다</b>.
+목록에는 여전히 스테이션 <b>정위치 한 점</b>만 들어 있습니다.
+시작~끝은 “막기/건너뛰기”용입니다.
+나중에 ‘배열 일관성’을 완성하려면 이 둘을 어떻게 한 줄로 볼지 정책을 정해야 합니다.
+지금은 그 정책이 끝나지 않은 상태입니다.
+</div>
+
+<h2 id='p2b'>2B. 프로젝트 연결 — 장면별로 아주 자세히</h2>
+
+<h3>장면 A. 전원을 켰다</h3>
+<p>
+1) <code>main.c</code>가 외부 기억장치에서 장비 설정을 읽어 RAM에 올립니다.<br>
+2) 그 끝에서 <code>RackSetting_InitFull()</code>을 부릅니다.<br>
+3) 이 파일은 Vexi 값(베이/레벨/스테이션/수동범위)을 복사하고 줄을 세웁니다.<br>
+4) 금지랙 목록도 복사합니다.<br>
+5) 예전에 DEBUG로 넣어 둔 점유 시작~끝이 있으면 읽어 구간을 계산합니다.<br>
+6) 이제 Ready 깃발이 켜지고, 다른 함수가 물어보면 답을 줄 수 있습니다.
+</p>
+<p>
+같은 준비는 Vexi에서 랙/셀/스테이션/금지랙을 다시 내려줄 때도
+<code>com_tml.c</code> 처리가 끝난 뒤 다시 호출됩니다.
+티칭값을 고쳤는데 재부팅·재다운로드를 안 하면,
+이 파일 안의 복사본은 예전 값일 수 있습니다.
+</p>
+
+<h3>장면 B. 사람이 DEBUG 창에서 스테이션 점유를 넣는다</h3>
+<p>
+전제: 장비가 Setup 모드이고 Force가 아닙니다.<br>
+4번 칸에 1000+스테이션번호(예: 3번이면 1003)를 넣고 [제어] → 편집 시작.<br>
+5번 칸에 0(주행) 또는 1(승강) → 축 선택.<br>
+6번 칸에 시작 mm → 임시 보관.<br>
+7번 칸에 끝 mm → 검사 후 바로 저장하고 점유 구간을 다시 계산.<br>
+다른 축도 같은 방식으로 한 번 더. 두 축이 다 있어야 칸이 막힙니다.<br>
+4번 칸에 0을 넣으면 편집 종료. 이미 저장된 값은 남습니다.
+</p>
+<p>
+이 입력은 <code>com_tml.c</code>의 제어 명령 처리가 맨 앞에서
+<code>RackSetting_FuncCtrl</code>에게 먼저 물어봅니다.
+이 파일이 “내 입력이다”라고 하면, 원래 있던 4번(비밀번호)·5번(브레이크) 처리로 안 넘어갑니다.
+편집 중이 아닐 때 5번을 누르면 예전처럼 브레이크가 동작할 수 있으니 주의합니다.
+</p>
+
+<h3>장면 C. 화면에 지금 베이/스테이션이 뜬다</h3>
+<p>
+대략 10ms마다 위치 관련 처리가 돕니다.
+스위치가 켜져 있으면 새 위치 함수가 Locate로 번호를 구합니다.
+그 번호는 <code>m_St.PosFork1</code>의 St_No / Bay_No / Level_No에 들어갑니다.
+</p>
+<p>
+그 다음, “정위치에 들어왔는지” 비트(Trav_Left, LiftUp …)는
+아직도 큰 파일의 옛 함수가 CellConfig·스테이션 InPosition을 직접 보고 채웁니다.
+그래서 “번호는 새 방식, 도착 판정은 옛 방식”이 한 주기 안에 공존합니다.
+나중에 고칠 때 여기가 1번 과제였습니다.
+</p>
+
+<h3>장면 D. 수동으로 앞으로 한 칸</h3>
+<p>
+수동 스위치가 켜져 있으면 REV_PCE 함수가 StepBay/StepLevel에게
+다음 정지 mm를 물어봅니다.
+막힌 베이(금지랙+점유)는 건너뛰고, 스테이션 정위치에는 섭니다.
+모터 명령·속도·범위 알람은 큰 파일의 원본 골격이 그대로입니다.
+</p>
+
+<h3>장면 E. 반자동으로 “저 칸에 놔” 일이 온다</h3>
+<p>
+일의 도착 칸이 금지랙이거나 스테이션 점유 칸이면 거절합니다.
+점유 칸 판정이 이 파일의 IsStationCellRow입니다.
+스테이션 자체를 목적지로 하는 일(Station 번호가 있는 일)은
+점유 검사에서 빼 두는 기존 규칙을 유지합니다.
+</p>
+
+<h3>장면 F. 예전에 쓰던 PosSeq는?</h3>
+<p>
+부팅 때 <code>Create_Reference_Position</code>이
+수동시작끝+베이+스테이션+레벨을 모아 PosSeq라는 눈금자를 만듭니다.
+옛 사이트 판정 함수가 “눈금자 몇 번째냐”로 번호를 맞출 때 썼습니다.
+지금 번호 판정 스위치가 켜져 있으면 그 눈금자로 번호를 안 매기지만,
+눈금자 자체는 여전히 만들어질 수 있습니다.
+새 정렬 목록과 역할이 겹칩니다. 정리 과제 3번이었습니다.
+</p>
+
+<h2 id='p2c'>2C. 함수마다 — 누가 부르고, 무엇을 돌려주나</h2>
+<table>
+<tr><th>함수</th><th>누가 부르나</th><th>돌려주는 것</th><th>실패하면</th></tr>
+<tr><td>InitFull</td><td>main, com_tml</td><td>준비 결과 코드</td>
+<td>Ready가 안 켜지거나 점유만 비활성</td></tr>
+<tr><td>FuncCtrl</td><td>com_tml 제어명령</td><td>1=내가처리, 0=패스</td>
+<td>잘못된 입력은 저장 안 하고 로그만</td></tr>
+<tr><td>Locate</td><td>새 위치함수, 수동REV, Shadow</td><td>St/Bay/Lv</td>
+<td>0 반환, 호출측이 예전값 유지하거나 비움</td></tr>
+<tr><td>StepBay/Level</td><td>수동 REV_PCE</td><td>다음 mm·번호·종류</td>
+<td>0이면 이동 안 함</td></tr>
+<tr><td>IsStationCellRow</td><td>Check_Prohibit_Rack</td><td>1=점유칸</td>
+<td>row/bay/lv 0이면 0</td></tr>
+<tr><td>HasStationBlock</td><td>Order/Task 금지검사</td><td>1=점유있음</td>
+<td>없으면 예전처럼 금지0개면 생략 가능</td></tr>
+<tr><td>GetBay/LevelNode</td><td>(디버그·확장용)</td><td>목록 N번째</td>
+<td>범위 밖 0</td></tr>
+<tr><td>GetStationSpan</td><td>현재 거의 없음</td><td>점유 옆 정상칸</td>
+<td>점유 없으면 0</td></tr>
+<tr><td>ShadowCompare</td><td>정위치함수 앞(스위치0)</td><td>없음(로그만)</td>
+<td>—</td></tr>
+</table>
+
+<h2 id='p3b'>3B. 이름 바꾸기 전에 — 의존 관계 체크리스트</h2>
+<ul class="loose">
+<li>공개 함수 이름 → <code>dev_SRM.h</code> 선언과 반드시 동일</li>
+<li>KIND 숫자 → <code>RS_KIND_*</code> 와 컴파일 검사로 묶여 있음</li>
+<li>LEFT/RIGHT 0/1 → 수동·위치함수의 side 인자와 동일해야 함</li>
+<li>Sdim 플래시 레이아웃("SDm3", 806바이트) → 이미 현장에 저장된 값이 있으면 함부로 바꾸면 안 읽힘</li>
+<li>결과 코드 11 → 금지/점유 거절을 다른 코드가 이미 알고 있을 수 있음</li>
+<li>printf 로그 문자열 → 현장 점검 습관에 쓰였을 수 있음(바꿔도 동작은 함)</li>
+</ul>
+
+<p class="small">아래 4장부터는 실제 소스 줄과 설명을 짝지어 둡니다.</p>
+<h2 id='p1b'>1B. 함수를 이야기처럼 처음부터 끝까지 (아주 쉽게)</h2>
+<p class="meta">아래는 코드를 한 줄도 몰라도 따라갈 수 있게, 이 파일 안의 일을 시간 순서·함수 순서로 풀어 쓴 이야기입니다. 4장(줄 번호)과 번갈아 읽어도 됩니다.</p>
+
+<h3>이야기 1. “상자를 연다”</h3>
+<p>
+프로그램이 시작되면 이 파일은 아직 아무 줄도 세우지 않은 상태입니다.
+Ready라는 깃발은 꺼져 있습니다. 깃발이 꺼져 있으면 “지금 어디야?” “다음엔 어디 설까?”라고 물어봐도
+“아직 준비 안 됐어”라고 거절합니다.
+</p>
+<p>
+InitFull이 호출되면 순서대로 일합니다.
+먼저 사람이 DEBUG로 편집 중이던 상태가 있으면 강제로 끝냅니다.
+그다음 Vexi에 있는 랙 설정이 정상적인지 검사합니다.
+베이 개수, 레벨 개수가 0이거나 너무 크면 여기서 포기합니다.
+정상이면 왼쪽·오른쪽 각각의 베이 정위치, 레벨 정위치를 숫자 배열에 옮겨 적습니다.
+스테이션이 몇 개인지, 각 스테이션의 정위치·포크가 어느 쪽인지·위/아래 오프셋이 얼마인지도 통째로 복사합니다.
+수동으로 갈 수 있는 시작·끝 위치도 복사합니다.
+</p>
+<p>
+복사가 끝나면 Build가 줄을 세웁니다.
+왼쪽 주행 줄에 베이1, 베이2, …를 위치 순으로 넣습니다.
+오른쪽도 마찬가지입니다.
+승강 줄에도 레벨을 넣습니다.
+그다음 스테이션을 하나씩 보면서, 포크 부호가 음수면 왼쪽 줄에, 양수면 오른쪽 줄에
+주행 정위치와 승강 정위치를 끼워 넣습니다.
+끼워 넣을 때는 이미 줄에 있는 점들 중 나보다 큰 위치를 뒤로 밀고 빈자리에 앉습니다.
+마치 키 순서대로 줄을 서는 것과 같습니다.
+</p>
+<p>
+줄이 다 서면 Ready를 켭니다.
+이어서 금지랙 목록(쓰지 말라고 적어 둔 칸들)과 포크가 싱글인지 더블인지를 다른 작은 상자에 복사합니다.
+마지막으로, 예전에 저장해 둔 스테이션 점유 시작~끝이 있으면 읽어 와서
+“어느 베이×레벨 칸을 막을지” 계산해 둡니다.
+</p>
+
+<h3>이야기 2. “지금 어디야?”</h3>
+<p>
+크레인이 움직이거나 멈춰 있을 때, 큰 파일이 Locate에게 물어봅니다.
+지금 주행 엔코더 값(mm), 승강 엔코더 값(mm), 허용 거리(얼마나 가까우면 같은 자리로 볼지)를 줍니다.
+왼쪽인지 오른쪽인지도 줍니다.
+</p>
+<p>
+Locate는 그 쪽 주행 줄에서 ‘베이’ 종류만 골라, 지금 위치에 가장 가까운 베이 번호를 고릅니다.
+승강 줄에서는 ‘레벨’ 종류만 골라 가장 가까운 레벨 번호를 고릅니다.
+그다음 스테이션을 하나씩 봅니다.
+같은 쪽 스테이션인지, 주행이 스테이션 정위치에서 허용 거리 안인지,
+승강이 상위치(정위치+위오프셋) 또는 하위치(정위치+아래오프셋) 중 하나에 가까운지 봅니다.
+맞으면 그 스테이션 번호를 돌려줍니다.
+</p>
+<p>
+여기서 중요한 한계가 있습니다.
+막혀서 쓰면 안 되는 칸이라도, 번호는 그 칸으로 나올 수 있습니다.
+점유 시작~끝 안에 있어도, 정위치 점에서 멀면 스테이션 번호는 안 나옵니다.
+번호와 점유는 아직 완전히 한 몸이 아닙니다.
+</p>
+
+<h3>이야기 3. “수동으로 한 칸 더”</h3>
+<p>
+사람이 수동으로 전진을 누르면, 수동 함수가 StepBay에게 물어봅니다.
+지금 주행 위치, 어느 쪽으로 갈지(앞으로/뒤로), 이미 도착한 것으로 볼 거리,
+지금 서 있는 레벨 번호(막힌 칸 검사용)를 줍니다.
+</p>
+<p>
+StepBay는 주행 줄을 처음부터 끝까지 훑습니다.
+베이인데 금지이거나 점유면 건너뜁니다.
+스테이션이면 항상 후보에 넣습니다(스테이션 칸 자체는 ‘서는 곳’이니까요).
+수동 시작·끝 위치가 둘 다 0이 아니면 그것도 후보에 넣습니다.
+진행 방향에 맞고, 아직 도착하지 않았고, 그중에서 가장 가까운 하나를 고릅니다.
+그 mm를 수동 함수가 모터 목표로 씁니다.
+</p>
+<p>
+승강도 비슷합니다.
+다만 레벨에는 상/하 오프셋을 더하고,
+스테이션 높이는 화물이 있으면 상위치, 없으면 하위치만 후보로 넣습니다.
+</p>
+
+<h3>이야기 4. “이 칸은 스테이션이 먹었다”</h3>
+<p>
+칸 하나의 ‘영역’은 정위치 점이 아니라, 이웃 정위치와의 한가운데까지입니다.
+예를 들어 베이 정위치가 1000과 2100이면 경계는 1550입니다.
+스테이션 점유 주행이 1400~1700이면 경계를 걸치므로 두 베이가 막힐 수 있습니다.
+끝이 경계에 딱 맞기만 하면 막지 않고 경고만 합니다.
+</p>
+<p>
+한 칸이 막히려면 주행 방향으로도 겹치고 승강 방향으로도 겹쳐야 합니다.
+오른쪽 스테이션은 오른쪽 칸만 막습니다.
+</p>
+<p>
+자동 일이 “그 칸에 놔”라고 오면, 큰 파일이 금지랙을 본 다음
+이 파일에 “점유 칸이냐?”고 물어봅니다.
+맞으면 일을 거절합니다.
+</p>
+
+<h3>이야기 5. “DEBUG로 시작~끝을 넣는다”</h3>
+<p>
+4번 칸으로 스테이션을 고르면, 편집용 복사본을 만들고 타이머를 돌립니다.
+5번으로 축을 고르거나, 2를 넣어 점유를 지웁니다.
+6번에 시작, 7번에 끝을 넣으면 작은 값~큰 값으로 정리해 저장합니다.
+저장은 외부 기억장치의 예약 공간 앞부분입니다. 이름표는 SDm3입니다.
+한 축만 넣으면 아직 점유로 인정하지 않고 경고만 남깁니다.
+두 축을 다 넣어야 칸이 막힙니다.
+</p>
+<p>
+10분 동안 입력이 없거나 Setup이 끝나면 편집이 자동으로 끝납니다.
+편집 중에 4번에 1001~1050이 아닌 값(0, 9300 등)을 넣으면 편집을 끝내고
+그 값은 원래 프로그램이 처리합니다.
+</p>
+
+<h3>이야기 6. “옛 번호와 새 번호가 같은지 몰래 비교”</h3>
+<p>
+ShadowCompare는 크레인이 멈춰 있을 때만, 옛 방식이 계산해 둔 번호와
+Locate가 낸 번호를 비교해 로그만 남깁니다.
+장비를 다르게 움직이게 하지는 않습니다.
+지금 새 위치 판정을 정식으로 쓰는 설정에서는 이 호출이 빠져 있을 수 있습니다.
+</p>
+
+<h3>이야기 7. “이 파일을 고치려 할 때 머릿속에 그릴 지도”</h3>
+<p>
+입력(데이터) 쪽: Vexi 티칭, DEBUG 점유, 금지랙.<br>
+출력(판단) 쪽: 지금 번호, 다음 정지, 칸 막힘.<br>
+소비자: 위치 표시, 수동 조그, 일 거절, (나중) 정위치 비트·포크 인가.<br>
+아직 소비자 밖에 남아 있는 것: CellConfig를 직접 보는 정위치 비트, 사이트별 포크 인가, PosSeq 눈금자.
+</p>
+<p>
+이름을 바꾸고 싶다면, 먼저 ‘상자’와 ‘줄’과 ‘점유’ 세 덩어리만 구분하세요.
+상자는 Rack, 줄은 Alignment_*, 점유는 Sdim* 입니다.
+공개 함수 이름을 바꾸면 헤더와 호출부를 함께 바꿔야 합니다.
+플래시 이름표(SDm3)를 바꾸면 이미 저장된 현장 값을 못 읽습니다.
+</p>
+
+<h3>이야기 8. “줄 번호를 읽을 때 팁”</h3>
+<p>
+4장에서는 소스가 어두운 배경으로 나오고, 바로 아래에 설명이 있습니다.
+함수가 시작하는 줄은 제목이 초록/청록 띠로 강조됩니다.
+같은 설명이 여러 줄에 묶여 있으면, 그 덩어리를 하나의 이야기로 읽으면 됩니다.
+빈 줄과 중괄호만 있는 줄은 “블록 경계”일 뿐입니다.
+</p>
+<p>
+특정 동작만 찾고 싶을 때 추천 검색어(브라우저 Ctrl+F):
+InitFull, Locate, StepBay, StepLevel, FuncCtrl, Is_Prohibited,
+Is_Station_Blocked, Sdim_Save, Cell_Relation, HasStationBlock, ShadowCompare.
+</p>
+
+<h3>이야기 9. “앞으로 덧붙일 때 어디에 붙이면 좋은가”</h3>
+<p>
+정위치 비트 계산을 이 파일로 옮기려면: Locate 근처에 ‘목표 mm 조회 + 창 판정’ 함수를 새로 두고,
+큰 파일은 그 결과만 비트에 복사하게 합니다.<br>
+포크 인가를 옮기려면: 그 판정 결과를 보고 예/아니오만 돌려주는 함수를 둡니다.<br>
+From/To 거절을 더 명확히 하려면: 이미 있는 점유/금지 검사를 한 창구로 모읍니다.<br>
+점유를 정렬 줄에 넣으려면: Build 정책을 바꾸기 전에 Locate/Step 규칙을 먼저 문장으로 확정하세요.
+</p>
+
+<h3>이야기 10. “이 문서와 소스 주석의 역할 나누기”</h3>
+<p>
+소스 파일 안의 주석은 ‘길을 잃지 않게 하는 이정표’ 정도만 보강합니다.
+아주 긴 설명은 이 PDF/HTML에 둡니다.
+소스를 주석으로 가득 채우면 나중에 이름 바꿀 때 오히려 방해가 됩니다.
+</p>
+<p>
+다음 장(1장 본문)부터는 요약이 다시 나오고, 그 아래 줄 번호 본문이 이어집니다.
+</p>
+<h2 id='p1'>1. 이 파일이 하는 일을 한 장으로</h2><div class='box g'><b>한 줄 요약</b><br>Vexi에 있는 베이·레벨·스테이션 정위치를 복사해서 <b>왼쪽/오른쪽별로 낮은 위치부터 늘어놓은 목록</b>을 만들고, 그 목록으로 <b>지금 어디인지</b>·<b>수동으로 다음에 어디에 설지</b>를 정합니다. 추가로, 사람이 스테이션마다 <b>시작~끝 위치</b>를 넣으면 그 구간에 걸린 랙 칸을 <b>쓰지 말 칸</b>처럼 다룹니다.</div><p>이 파일만으로 모터를 돌리지는 않습니다. ‘어디가 맞다 / 다음에 여기로 가라 / 이 칸은 안 된다’는 <b>판단 결과</b>를 다른 파일(<code>dev_SRM.c</code>, <code>com_tml.c</code>)이 가져다 씁니다.</p><h3>네 가지 큰 일</h3><ol class='loose'><li><b>복사</b> — 장비 설정 저장소에 있는 값을 이 파일 안으로 가져온다.</li><li><b>줄 세우기</b> — 베이+스테이션(주행), 레벨+스테이션(승강)을 위치 순으로 줄 세운다.</li><li><b>찾아주기</b> — 지금 위치 번호, 수동 다음 정지점.</li><li><b>점유</b> — DEBUG 창으로 받은 시작~끝으로 칸을 막고, 플래시에 남긴다.</li></ol><div class='box w'><b>아직 이 파일이 안 하는 일 (기억용)</b><br>① 정위치에 ‘딱 들어왔는지’ 비트 계산의 본진은 아직 <code>dev_SRM.c</code>의 옛 함수가 CellConfig 숫자를 직접 보고 있습니다(새 번호만 이 파일).<br>② 포크를 내보내도 되는지의 사이트별 함수도 아직 이 파일 밖입니다.<br>③ 예전에 쓰던 PosSeq 눈금자 만들기도 부팅 때 다른 함수가 따로 합니다. 새 번호 판정은 이 파일의 정렬 목록을 씁니다.</div><h2 id='p2'>2. 다른 파일과 어떻게 이어져 있는가</h2><p>아래는 ‘누가 누구를 부르는가’를 일상 말로 풀어 쓴 것입니다.</p><h3>2-1. 언제 이 파일이 ‘다시 준비’되는가</h3><table><tr><th>언제</th><th>어디서</th><th>무엇을 부르나</th></tr><tr><td>전원 켠 뒤 설정 로드가 끝날 때</td><td><code>main.c</code> → Load_ExtFlash_Setting 끝</td><td><code>RackSetting_InitFull()</code></td></tr><tr><td>Vexi에서 랙/셀/스테이션/금지랙을 다시 내려준 뒤</td><td><code>com_tml.c</code> 해당 수신 처리 끝</td><td>같은 InitFull</td></tr><tr><td>랙 환경을 지운 뒤</td><td><code>com_tml.c</code> Clear 처리</td><td>같은 InitFull</td></tr></table><p class='small'>InitFull이 하는 순서: 편집 모드 끄기 → 정렬·금지랙 복사 → 점유값 읽기 → 점유 구간 다시 계산.</p><h3>2-2. DEBUG 창 버튼이 눌렸을 때</h3><div class='box'>사람이 Vexi Developer에서 4~7번 칸에 숫자를 넣고 [제어]를 누름<br>→ 통신으로 MCU에 도착<br>→ <code>com_tml.c</code>의 <code>rxFuncControlReq</code>가 먼저 <code>RackSetting_FuncCtrl</code>을 부름<br>→ 이 파일이 ‘내가 처리할 입력’이면 1을 돌려주고, 원래 있던 비밀번호/브레이크 처리로 안 넘어가게 막음<br>→ 아니면 0을 돌려 원래 처리가 그대로 동작 (예: 9300 위치제어)</div><h3>2-3. 화면에 ‘지금 몇 베이/스테이션’이 찍히는 경로</h3><ol class='loose'><li>주기적으로 <code>Check_Trav_Lift_Postion_State_Proc</code> (<code>dev_SRM.c</code>)가 돌아감.</li><li>스위치가 켜져 있으면 <code>Check_Trav_Lift_Position_No_RackSetting</code>이 선택됨.</li><li>그 함수가 <code>RackSetting_Locate</code>로 번호(St/Bay/Lv)를 구함.</li><li>그다음 옛 함수 <code>Check_Travel_Hoist_Position_State</code>가 ‘정위치 비트’(도착했는지, 상인지 하인지)를 채움. 이 단계는 아직 이 파일이 아니라 CellConfig 숫자를 직접 봄.</li></ol><h3>2-4. 수동으로 조그할 때</h3><p>스위치 <code>RACKSETTING_MANUAL_FUNC=1</code>이면 <code>Ctr_Trav_Manual_Pos_RackSetting_REV_PCE</code> / <code>Ctr_Lift_Manual_Pos_RackSetting_REV_PCE</code>가 선택됩니다. 이 둘이 <code>StepBay</code> / <code>StepLevel</code>에게 ‘다음 정지 mm’를 물어봅니다. 모터에 목표를 넣는 동작·알람은 여전히 <code>dev_SRM.c</code> 안 원본 골격입니다.</p><h3>2-5. 자동/반자동 ‘이 칸으로 집어/놔’ 일이 들어올 때</h3><p>일의 출발 칸·도착 칸을 From / To라고 부릅니다. 일을 받기 전에 <code>Check_Order_Prohibit_Rack</code> 계열이 ‘금지된 칸이냐’를 봅니다. 그 검사 안에서 원래 금지랙을 본 뒤, <code>RackSetting_IsStationCellRow</code>로 ‘스테이션이 잡아먹은 칸이냐’를 추가합니다. 막혔으면 거절(코드 11). 금지랙이 0개여도 점유가 있으면 검사를 생략하지 않도록 <code>HasStationBlock</code>을 같이 봅니다.</p><h3>2-6. 선언은 어디에 있나</h3><p>이 파일에는 <code>.h</code>가 따로 없어서, 바깥에서 부르는 함수 이름은 <code>Core/Inc/dev_SRM.h</code>에 적혀 있습니다. 스위치 <code>RACKSETTING_MANUAL_FUNC</code>, <code>RACKSETTING_POSITION_FUNC</code>도 그 헤더에 있습니다.</p><h3>2-7. 관계도 (글)</h3><pre style='background:#f8fafc;border:1px solid #cbd5e1;padding:14px;font-size:10pt;line-height:1.6'>Vexi 설정/티칭 ──Flash──► m_ExtSEnv0/1/2
+                              │
+              RackSetting_InitFull (이 파일)
+                     │
+         ┌───────────┼───────────┐
+         ▼           ▼           ▼
+     정렬 목록    금지랙복사    점유구간
+         │           │           │
+    Locate/Step   Is_Prohibited  Is_Station_Blocked
+         │                \     /
+         ▼                 \   /
+  위치번호/수동정지          칸 막힘
+         │                   │
+    dev_SRM.c            Check_Prohibit*
+    (표시·조그·비트)      (일 거절)
+
+DEBUG 4~7칸 ──com_tml──► FuncCtrl ──► 플래시 점유 저장
+</pre><h2 id='p3'>3. 이름표 쉬운 사전 (나중에 이름 바꿀 때 참고)</h2><div class='box w'>이름을 바꾸면 <b>이 파일 + dev_SRM.h + 부르는 쪽(dev_SRM.c, com_tml.c)</b>을 같이 고쳐야 합니다. 아래 ‘쉬운 별명’은 문서용입니다.</div><table><tr><th>지금 이름</th><th>쉬운 별명</th><th>무엇?</th></tr><tr><td><code>Rack</code></td><td>랙상자</td><td>이 파일의 메인 기억. 복사본+정렬목록+Ready</td></tr><tr><td><code>RackExt</code></td><td>금지상자</td><td>금지랙 목록+포크종류 복사</td></tr><tr><td><code>RS_Node_t</code></td><td>줄의자</td><td>정렬 목록의 한 칸(위치·번호·종류·쪽)</td></tr><tr><td><code>Alignment_Bay</code></td><td>주행줄</td><td>왼쪽/오른쪽 주행 방향 정렬 목록</td></tr><tr><td><code>Alignment_Level</code></td><td>승강줄</td><td>왼쪽/오른쪽 승강 방향 정렬 목록</td></tr><tr><td><code>Ready</code></td><td>준비깃발</td><td>1이면 Locate/Step 사용 가능</td></tr><tr><td><code>KIND_BAY/LEVEL/STATION</code></td><td>점종류</td><td>베이/레벨/스테이션</td></tr><tr><td><code>Sdim / SdimEdit</code></td><td>점유값/편집값</td><td>저장된 시작끝 / 편집 중인 시작끝</td></tr><tr><td><code>SdimRange</code></td><td>점유구간</td><td>작은값~큰값으로 정리된 적용 구간</td></tr><tr><td><code>Sdim_Mode</code></td><td>편집중번호</td><td>0=안함, 1~50=그 스테이션 편집 중</td></tr><tr><td><code>Ascending_sort_function</code></td><td>끼워넣기</td><td>정렬 유지하며 목록에 추가</td></tr><tr><td><code>Nearest_ID</code></td><td>가장가까운번호</td><td>지금 mm에 가까운 베이/레벨 번호</td></tr><tr><td><code>Is_Prohibited</code></td><td>쓰면안됨?</td><td>금지랙 또는 점유</td></tr><tr><td><code>Is_Station_Blocked</code></td><td>점유칸?</td><td>스테이션 시작끝과 칸이 겹침</td></tr><tr><td><code>Locate</code></td><td>지금어디</td><td>St/Bay/Lv 번호</td></tr><tr><td><code>StepBay/StepLevel</code></td><td>다음정지</td><td>수동 다음 mm</td></tr><tr><td><code>FuncCtrl</code></td><td>입력가로채기</td><td>DEBUG 4~7번 처리</td></tr><tr><td><code>InitFull</code></td><td>전부다시준비</td><td>부팅·재설정 진입점</td></tr><tr><td><code>HasStationBlock</code></td><td>점유있냐</td><td>Order 검사 생략 막기</td></tr><tr><td><code>IsStationCellRow</code></td><td>그칸점유냐</td><td>Prohibit에 붙는 점유 검사</td></tr><tr><td><code>GetStationSpan</code></td><td>점유옆칸</td><td>점유 앞뒤 정상 베이/레벨</td></tr><tr><td><code>ShadowCompare</code></td><td>번호비교로그</td><td>옛번호 vs 새번호, 동작 무관</td></tr><tr><td><code>Cell_Relation</code></td><td>칸과구간관계</td><td>겹침/닿음/없음</td></tr></table><h2 id='p4'>4. 줄 번호 따라가며 읽기</h2><p>아래는 <b>실제 소스 한 줄</b>과 <b>그 줄(또는 그 덩어리)이 하는 일</b>입니다. 같은 설명이 이어지는 줄은 묶어서 한 번만 길게 적고, 묶인 줄 번호 범위를 제목에 표시합니다. 빈 줄·단독 중괄호는 짧게만 적습니다.</p><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1 ~ 6</div><div class='src'><span class='ln'>   1</span> /*
+<span class='ln'>   2</span>  * RackSetting.c
+<span class='ln'>   3</span>  *
+<span class='ln'>   4</span>  *  Created on: Dec 2, 2026
+<span class='ln'>   5</span>  *      Author: hmx2180085
+<span class='ln'>   6</span>  *
+</div><div class='why'><b>설명</b><br>사람을 위한 메모(주석)입니다. 실행되지 않습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 7 ~ 10</div><div class='src'><span class='ln'>   7</span>  *  [이 파일이 하는 일 — 쉬운 말]
+<span class='ln'>   8</span>  *  1) Vexi 베이/레벨/스테이션 정위치를 복사해 왼쪽·오른쪽별 오름차순 목록을 만든다.
+<span class='ln'>   9</span>  *  2) 그 목록으로 "지금 번호(Locate)", "수동 다음 정지(StepBay/StepLevel)"를 계산한다.
+<span class='ln'>  10</span>  *  3) DEBUG 창으로 받은 스테이션 시작~끝(점유)으로 랙 칸을 막고, 플래시에 저장한다.
+</div><div class='why'><b>설명</b><br>사람을 위한 메모(주석)입니다. 실행되지 않습니다.</div></div><div class='sec-banner'>0. 파일 머리 · 필요한 도구 불러오기</div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 11 ~ 16</div><div class='src'><span class='ln'>  11</span>  *  4) 모터 명령/정위치 비트/포크 인가의 본진은 아직 dev_SRM.c 쪽에 있다. 이 파일은 판단 계산기.
+<span class='ln'>  12</span>  *
+<span class='ln'>  13</span>  *  [자세한 줄별 해설]
+<span class='ln'>  14</span>  *  docs/manual/racksetting_guide/RackSetting_줄별해설서.html (인쇄 → PDF)
+<span class='ln'>  15</span>  *  생성: docs/manual/racksetting_guide/generate_guide.py
+<span class='ln'>  16</span>  */
+</div><div class='why'><b>설명</b><br>파일 맨 위 주석입니다. 이 파일이 언제 만들어졌고 누가 만들었는지, 그리고 이 파일이 하는 일을 쉬운 말로 적어 둔 부분입니다. 프로그램이 돌아가는 데는 아무 영향이 없습니다. 더 긴 줄별 설명은 docs/manual/racksetting_guide 문서를 보세요.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 17 ~ 18</div><div class='src'><span class='ln'>  17</span> 
+<span class='ln'>  18</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 19</div><div class='src'><span class='ln'>  19</span> #include&lt;string.h&gt;
+</div><div class='why'><b>설명</b><br>문자열을 복사하거나 비우는 함수(memcpy, memset)를 쓰기 위해 표준 라이브러리를 불러옵니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 20</div><div class='src'><span class='ln'>  20</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 21 ~ 26</div><div class='src'><span class='ln'>  21</span> #include "User_Define.h"
+<span class='ln'>  22</span> #include "SRM_Parameter.h"
+<span class='ln'>  23</span> #include "dev_SRM.h"
+<span class='ln'>  24</span> #include &lt;stdio.h&gt;
+<span class='ln'>  25</span> #include "uart.h"			// crcInitStrCalc
+<span class='ln'>  26</span> #include "alarm.h"			// getCalcTimer1ms
+</div><div class='why'><b>설명</b><br>이 장비가 이미 쓰고 있는 설정·상태·통신·플래시 저장 기능을 이 파일에서도 쓰기 위해 다른 헤더를 불러옵니다. 쉽게 말해 ‘다른 방에 있는 도구 상자’를 열어 두는 줄입니다. 관련 파일: User_Define.h(기본 타입), SRM_Parameter.h(장비 설정 구조), dev_SRM.h(공개 함수 선언·스위치), uart.h(검사값 계산), alarm.h(시간 재기), upgrade.h(문자열 비교), FlashSST26.h(외부 기억장치 읽기/쓰기).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 27 ~ 28</div><div class='src'><span class='ln'>  27</span> #include "upgrade.h"		// checkFusingString
+<span class='ln'>  28</span> #include "FlashSST26.h"		// ExtFlash_ReadData / ExtFlash_WriteData
+</div><div class='why'><b>설명</b><br>이 장비가 이미 쓰고 있는 설정·상태·통신·플래시 저장 기능을 이 파일에서도 쓰기 위해 다른 헤더를 불러옵니다. 쉽게 말해 ‘다른 방에 있는 도구 상자’를 열어 두는 줄입니다. 관련 파일: User_Define.h(기본 타입), SRM_Parameter.h(장비 설정 구조), dev_SRM.h(공개 함수 선언·스위치), uart.h(검사값 계산), alarm.h(시간 재기), upgrade.h(문자열 비교), FlashSST26.h(외부 기억장치 읽기/쓰기).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 29 ~ 30</div><div class='src'><span class='ln'>  29</span> 
+<span class='ln'>  30</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 31 ~ 36</div><div class='src'><span class='ln'>  31</span> // 이 파일의 로그(printf, UART4 = MCU 디버그 포트) 켜기/끄기. 1 = 켬, 0 = 끔
+<span class='ln'>  32</span> //   기존 DEBUG_MSG 는 TEST_DESK_MODE_FLAG(사무실 테스트, 위치 시뮬레이션 포함) 안에서만 켜지므로
+<span class='ln'>  33</span> //   현장 동작 모드에서도 로그를 보려고 별도 스위치로 분리했다.
+<span class='ln'>  34</span> #ifndef RACKSETTING_LOG
+<span class='ln'>  35</span> #define RACKSETTING_LOG			1
+<span class='ln'>  36</span> #endif
+</div><div class='why'><b>설명</b><br>로그를 켤지 끄는 스위치입니다. 1이면 디버그 포트로 글을 찍고, 0이면 안 찍습니다. 현장에서도 보고 싶어서 예전 디버그 스위치와 분리해 둔 것입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 37</div><div class='src'><span class='ln'>  37</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='sec-banner'>1. 왼쪽/오른쪽 · 점의 종류 · 결과 코드</div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 38 ~ 39</div><div class='src'><span class='ln'>  38</span> #define MAX_BAY_NODE           (MAX_BAY_COUNT + MAX_STATION_COUNT)    //306
+<span class='ln'>  39</span> #define MAX_LEVEL_NODE         (MAX_LEVEL_COUNT + MAX_STATION_COUNT)  //178
+</div><div class='why'><b>설명</b><br>정렬 배열의 최대 칸 수입니다. 베이만 있는 게 아니라 스테이션도 같이 넣으므로 ‘베이 개수 + 스테이션 개수’만큼 자리가 필요합니다. 레벨도 같습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 40</div><div class='src'><span class='ln'>  40</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 41 ~ 46</div><div class='src'><span class='ln'>  41</span> //좌측 우측 데이터 구분
+<span class='ln'>  42</span> enum
+<span class='ln'>  43</span> {
+<span class='ln'>  44</span> 	LEFT = 0,		// 좌측 데이터 배열 인덱스 (ForkDepth &lt; 0 스테이션 포함)
+<span class='ln'>  45</span> 	RIGHT = 1,		// 우측 데이터 배열 인덱스 (ForkDepth &gt;= 0 스테이션 포함)
+<span class='ln'>  46</span> };
+</div><div class='why'><b>설명</b><br>왼쪽 랙 / 오른쪽 랙을 숫자로 구분합니다. 0=왼쪽, 1=오른쪽. 포크가 어느 쪽으로 나가는지(부호)에 따라 스테이션도 왼쪽·오른쪽에 나눕니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 47 ~ 48</div><div class='src'><span class='ln'>  47</span> 
+<span class='ln'>  48</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 49 ~ 54</div><div class='src'><span class='ln'>  49</span> //베이 레벨 스테이션 키
+<span class='ln'>  50</span> enum
+<span class='ln'>  51</span> {
+<span class='ln'>  52</span> 	KIND_NONE =0,		// 노드 종류 없음 (미사용)
+<span class='ln'>  53</span> 	KIND_BAY,			// 베이 노드 (ID = 베이 번호 1-based)
+<span class='ln'>  54</span> 	KIND_LEVEL,			// 레벨 노드 (ID = 레벨 번호 1-based)
+</div><div class='why'><b>설명</b><br>배열에 들어 있는 ‘점’이 무엇인지 종류를 붙입니다. 없음 / 베이 / 레벨 / 스테이션. 나중에 ‘다음에 설 곳’을 찾을 때 종류를 보고 분기합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 55 ~ 56</div><div class='src'><span class='ln'>  55</span> 	KIND_STATION,		// 스테이션 노드 (ID = St_No 1-based)
+<span class='ln'>  56</span> };
+</div><div class='why'><b>설명</b><br>배열에 들어 있는 ‘점’이 무엇인지 종류를 붙입니다. 없음 / 베이 / 레벨 / 스테이션. 나중에 ‘다음에 설 곳’을 찾을 때 종류를 보고 분기합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 57</div><div class='src'><span class='ln'>  57</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 58 ~ 63</div><div class='src'><span class='ln'>  58</span> enum
+<span class='ln'>  59</span> {
+<span class='ln'>  60</span> 	OK = 0,				// 정상
+<span class='ln'>  61</span> 	ERR_CONFIG,			// 설정 검사 실패 또는 개수 범위 밖
+<span class='ln'>  62</span> 	ERR_OVERFLOW,		// 정렬 배열 최대 개수 초과
+<span class='ln'>  63</span> };
+</div><div class='why'><b>설명</b><br>이 모듈 안에서 쓰는 결과 코드입니다. 0=괜찮음, 그 외=설정 이상 또는 배열이 가득 참.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 64 ~ 65</div><div class='src'><span class='ln'>  64</span> 
+<span class='ln'>  65</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 66 ~ 68</div><div class='src'><span class='ln'>  66</span> // dev_SRM.h 의 RS_KIND_* 와 값이 같아야 함 (다르면 컴파일 에러)
+<span class='ln'>  67</span> typedef char RsKindValueCheck[((KIND_NONE == RS_KIND_NONE) &amp;&amp; (KIND_BAY == RS_KIND_BAY) &amp;&amp;
+<span class='ln'>  68</span> 							   (KIND_LEVEL == RS_KIND_LEVEL) &amp;&amp; (KIND_STATION == RS_KIND_STATION)) ? 1 : -1];
+</div><div class='why'><b>설명</b><br>dev_SRM.h에 적어 둔 종류 숫자와 이 파일의 종류 숫자가 같은지 컴파일할 때 검사합니다. 다르면 빌드가 실패해서, 나중에 수동 함수와 말이 안 맞는 사고를 막습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 69</div><div class='src'><span class='ln'>  69</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='sec-banner'>2. 한 점의 모양 · 전체 기억 상자</div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 70 ~ 75</div><div class='src'><span class='ln'>  70</span> //포지션 정보를 확이하기 위한 구조체
+<span class='ln'>  71</span> typedef struct
+<span class='ln'>  72</span> {
+<span class='ln'>  73</span> 	INT32S POSITION;   //mm
+<span class='ln'>  74</span> 	INT16U ID;         //BAY/LEVEL: 1-based Station: St_No (1-based)
+<span class='ln'>  75</span> 	INT08U KIND;		// KIND_BAY / KIND_LEVEL / KIND_STATION 중 하나
+</div><div class='why'><b>설명</b><br>정렬 배열의 ‘한 칸’ 모양입니다. POSITION=위치(mm), ID=번호(베이/레벨/스테이션), KIND=종류, SIDE=왼쪽/오른쪽. 이름이 마음에 안 들면 나중에 바꿔도 되지만, 바꿀 때 GetBayNode 등 꺼내 주는 함수와 dev_SRM.h 선언도 같이 맞춰야 합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 76 ~ 77</div><div class='src'><span class='ln'>  76</span> 	INT08U SIDE;		// LEFT(0) / RIGHT(1)
+<span class='ln'>  77</span> } RS_Node_t;
+</div><div class='why'><b>설명</b><br>정렬 배열의 ‘한 칸’ 모양입니다. POSITION=위치(mm), ID=번호(베이/레벨/스테이션), KIND=종류, SIDE=왼쪽/오른쪽. 이름이 마음에 안 들면 나중에 바꿔도 되지만, 바꿀 때 GetBayNode 등 꺼내 주는 함수와 dev_SRM.h 선언도 같이 맞춰야 합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 78</div><div class='src'><span class='ln'>  78</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 79 ~ 84</div><div class='src'><span class='ln'>  79</span> typedef struct
+<span class='ln'>  80</span> {
+<span class='ln'>  81</span> 	// VEXI 구조체 COPY 파트
+<span class='ln'>  82</span> 	INT16U Bay_Count;						// Vexi 베이 칸 수 (RackConfig.BayCount), 스테이션 제외
+<span class='ln'>  83</span> 	INT16U Level_Count;						// Vexi 레벨 칸 수 (RackConfig.LvCount), 스테이션 제외
+<span class='ln'>  84</span> 	INT32S Bay_Position[2][MAX_BAY_COUNT];	// [LEFT/RIGHT][베이 인덱스 0-based] 베이 절대 X 위치(mm)
+</div><div class='why'><b>설명</b><br>이 파일의 ‘전체 기억 상자’ 큰 틀입니다. 앞부분은 Vexi에서 받아 온 복사본(베이 수, 레벨 수, 각 정위치, 스테이션 설정, 수동 시작/끝). 뒷부분은 그걸로 만든 오름차순 정렬 배열과 ‘준비 완료’ 깃발(Ready)입니다. 바깥에서는 이 상자를 직접 만지지 않고, RackSetting_ 로 시작하는 함수로만 물어봅니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 85 ~ 90</div><div class='src'><span class='ln'>  85</span> 	INT32S Level_Position[2][MAX_LEVEL_COUNT];	// [LEFT/RIGHT][레벨 인덱스 0-based] 레벨 절대 Y 위치(mm)
+<span class='ln'>  86</span> 	INT08U Station_Count;					// 사용 스테이션 수 (StationEnv.TotalUseCnt)
+<span class='ln'>  87</span> 	StationSet_t st[MAX_STATION_COUNT];		// Vexi 스테이션 설정 복사본 (인덱스 0 = St_No 1)
+<span class='ln'>  88</span> 	INT32S Bay_Start, Bay_End;				// 수동 주행 시작/끝 X 위치(mm) (TravDrive.ManualDrive)
+<span class='ln'>  89</span> 	INT32S Level_Start, Level_End;			// 수동 승강 시작/끝 Y 위치(mm) (LiftDrive.ManualDrive)
+<span class='ln'>  90</span> 	// 오름차순 정렬 파트
+</div><div class='why'><b>설명</b><br>이 파일의 ‘전체 기억 상자’ 큰 틀입니다. 앞부분은 Vexi에서 받아 온 복사본(베이 수, 레벨 수, 각 정위치, 스테이션 설정, 수동 시작/끝). 뒷부분은 그걸로 만든 오름차순 정렬 배열과 ‘준비 완료’ 깃발(Ready)입니다. 바깥에서는 이 상자를 직접 만지지 않고, RackSetting_ 로 시작하는 함수로만 물어봅니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 91 ~ 96</div><div class='src'><span class='ln'>  91</span> 	RS_Node_t Alignment_Bay[2][MAX_BAY_NODE];		// [LEFT/RIGHT] 베이+스테이션 X 정렬본 (중복 제거 안 함)
+<span class='ln'>  92</span> 	RS_Node_t Alignment_Level[2][MAX_LEVEL_NODE];	// [LEFT/RIGHT] 레벨+스테이션 Y 정렬본 (중복 제거 안 함)
+<span class='ln'>  93</span> 	INT16U Alignment_Bay_Point_Count[2];				// [LEFT/RIGHT] Alignment_Bay 에 들어있는 유효 노드 수
+<span class='ln'>  94</span> 	INT16U Alignment_Level_Point_Count[2];				// [LEFT/RIGHT] Alignment_Level 에 들어있는 유효 노드 수
+<span class='ln'>  95</span> 
+<span class='ln'>  96</span> 	INT08U Ready;							// 1 = 정렬본 생성 완료, 0 = 미완료 또는 재생성 중
+</div><div class='why'><b>설명</b><br>이 파일의 ‘전체 기억 상자’ 큰 틀입니다. 앞부분은 Vexi에서 받아 온 복사본(베이 수, 레벨 수, 각 정위치, 스테이션 설정, 수동 시작/끝). 뒷부분은 그걸로 만든 오름차순 정렬 배열과 ‘준비 완료’ 깃발(Ready)입니다. 바깥에서는 이 상자를 직접 만지지 않고, RackSetting_ 로 시작하는 함수로만 물어봅니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 97</div><div class='src'><span class='ln'>  97</span> } RackSetting_t;
+</div><div class='why'><b>설명</b><br>이 파일의 ‘전체 기억 상자’ 큰 틀입니다. 앞부분은 Vexi에서 받아 온 복사본(베이 수, 레벨 수, 각 정위치, 스테이션 설정, 수동 시작/끝). 뒷부분은 그걸로 만든 오름차순 정렬 배열과 ‘준비 완료’ 깃발(Ready)입니다. 바깥에서는 이 상자를 직접 만지지 않고, RackSetting_ 로 시작하는 함수로만 물어봅니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 98</div><div class='src'><span class='ln'>  98</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 99</div><div class='src'><span class='ln'>  99</span> static RackSetting_t Rack;		// 이 모듈의 전체 데이터 (외부 비공개, 접근은 RackSetting_* 함수로만)
+</div><div class='why'><b>설명</b><br>실제로 메모리에 하나 만들어 둔 전역 상자입니다. static이라 이 파일 밖에서 이름으로는 접근할 수 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 100 ~ 101</div><div class='src'><span class='ln'> 100</span> 
+<span class='ln'> 101</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='sec-banner'>3. 정렬 목록에 끼워 넣기 · Vexi 값 복사 · 정렬 만들기</div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 102 ~ 104</div><div class='src'><span class='ln'> 102</span> ///---------------------------------------------
+<span class='ln'> 103</span> /// 구조체 복사 데이터 재가공
+<span class='ln'> 104</span> ///---------------------------------------------
+</div><div class='why'><b>설명</b><br>여기서부터 ‘Vexi 값을 가져와 정렬 배열을 만드는’ 구간입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 105</div><div class='src'><span class='ln'> 105</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 106 ~ 111</div><div class='src'><span class='ln'> 106</span> //같은 Position일 경우 기존항목뒤로 밀어넣음
+<span class='ln'> 107</span> static INT08U Ascending_sort_function(RS_Node_t* a, INT16U* cnt, INT16U max, RS_Node_t n)
+<span class='ln'> 108</span> {
+<span class='ln'> 109</span> 	INT16U i;
+<span class='ln'> 110</span> 
+<span class='ln'> 111</span> 	if(*cnt &gt;= max)
+</div><div class='why'><b>설명</b><br>Ascending_sort_function: 정렬된 목록에 새 점을 끼워 넣는 함수입니다. 위치가 작은 쪽이 앞에 오도록, 나보다 큰 점들을 한 칸씩 뒤로 밀고 빈자리에 넣습니다. 같은 위치면 ‘이미 있는 것 뒤’에 들어가게 되어 있습니다(앞을 밀지 않음). 자리가 없으면 ERR_OVERFLOW를 돌려줍니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 112 ~ 117</div><div class='src'><span class='ln'> 112</span> 		return ERR_OVERFLOW;
+<span class='ln'> 113</span> 
+<span class='ln'> 114</span> 	i = *cnt;
+<span class='ln'> 115</span> 	while((i&gt;0 &amp;&amp; (a[i-1].POSITION &gt; n.POSITION)))
+<span class='ln'> 116</span> 	{
+<span class='ln'> 117</span> 		a[i] = a[i-1];
+</div><div class='why'><b>설명</b><br>Ascending_sort_function: 정렬된 목록에 새 점을 끼워 넣는 함수입니다. 위치가 작은 쪽이 앞에 오도록, 나보다 큰 점들을 한 칸씩 뒤로 밀고 빈자리에 넣습니다. 같은 위치면 ‘이미 있는 것 뒤’에 들어가게 되어 있습니다(앞을 밀지 않음). 자리가 없으면 ERR_OVERFLOW를 돌려줍니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 118 ~ 123</div><div class='src'><span class='ln'> 118</span> 		i--;
+<span class='ln'> 119</span> 	}
+<span class='ln'> 120</span> 
+<span class='ln'> 121</span> 	a[i] = n;
+<span class='ln'> 122</span> 	(*cnt)++;
+<span class='ln'> 123</span> 	return OK;
+</div><div class='why'><b>설명</b><br>Ascending_sort_function: 정렬된 목록에 새 점을 끼워 넣는 함수입니다. 위치가 작은 쪽이 앞에 오도록, 나보다 큰 점들을 한 칸씩 뒤로 밀고 빈자리에 넣습니다. 같은 위치면 ‘이미 있는 것 뒤’에 들어가게 되어 있습니다(앞을 밀지 않음). 자리가 없으면 ERR_OVERFLOW를 돌려줍니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 124</div><div class='src'><span class='ln'> 124</span> }
+</div><div class='why'><b>설명</b><br>Ascending_sort_function: 정렬된 목록에 새 점을 끼워 넣는 함수입니다. 위치가 작은 쪽이 앞에 오도록, 나보다 큰 점들을 한 칸씩 뒤로 밀고 빈자리에 넣습니다. 같은 위치면 ‘이미 있는 것 뒤’에 들어가게 되어 있습니다(앞을 밀지 않음). 자리가 없으면 ERR_OVERFLOW를 돌려줍니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 125</div><div class='src'><span class='ln'> 125</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 126 ~ 129</div><div class='src'><span class='ln'> 126</span> static INT08U VEXI_Copy_RackSetting_Load(void)
+<span class='ln'> 127</span> {
+<span class='ln'> 128</span> 	INT16U i;
+<span class='ln'> 129</span> 
+</div><div class='why'><b>설명</b><br>VEXI_Copy_RackSetting_Load: Vexi(장비에 내려받아 둔 설정)에서 베이/레벨/스테이션/수동 시작끝을 이 파일 상자(Rack)로 복사합니다. 설정이 비정상이면 Ready를 0으로 두고 에러를 돌려줍니다. 관련: m_ExtSEnv0(랙·셀), m_ExtSEnv1(스테이션), m_ExtSEnv2(수동 운전 범위). Check_RackEnv_Config / Check_CellEnv_Config / Check_StationEnv_Config 는 원래 프로그램에 있던 ‘설정이 쓸 만한지’ 검사 함수입니다(dev_SRM 쪽).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 130</div><div class='src'><span class='ln'> 130</span> 	Rack.Ready = 0;
+</div><div class='why'><b>설명</b><br>복사 시작 전에 ‘아직 준비 안 됨’으로 표시합니다. 중간에 실패해도 예전 Ready가 남아 있으면 위험해서입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 131 ~ 132</div><div class='src'><span class='ln'> 131</span> 
+<span class='ln'> 132</span> 	//사전 config 검사
+</div><div class='why'><b>설명</b><br>VEXI_Copy_RackSetting_Load: Vexi(장비에 내려받아 둔 설정)에서 베이/레벨/스테이션/수동 시작끝을 이 파일 상자(Rack)로 복사합니다. 설정이 비정상이면 Ready를 0으로 두고 에러를 돌려줍니다. 관련: m_ExtSEnv0(랙·셀), m_ExtSEnv1(스테이션), m_ExtSEnv2(수동 운전 범위). Check_RackEnv_Config / Check_CellEnv_Config / Check_StationEnv_Config 는 원래 프로그램에 있던 ‘설정이 쓸 만한지’ 검사 함수입니다(dev_SRM 쪽).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 133 ~ 138</div><div class='src'><span class='ln'> 133</span> 	if(!Check_RackEnv_Config())
+<span class='ln'> 134</span> 	{
+<span class='ln'> 135</span> 		return ERR_CONFIG;
+<span class='ln'> 136</span> 	}
+<span class='ln'> 137</span> 	if(!Check_CellEnv_Config())
+<span class='ln'> 138</span> 	{
+</div><div class='why'><b>설명</b><br>랙/셀/스테이션 설정이 유효한지 각각 확인합니다. 하나라도 실패하면 여기서 끝입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 139 ~ 144</div><div class='src'><span class='ln'> 139</span> 		return ERR_CONFIG;
+<span class='ln'> 140</span> 	}
+<span class='ln'> 141</span> 	if(!Check_StationEnv_Config())
+<span class='ln'> 142</span> 	{
+<span class='ln'> 143</span> 		return ERR_CONFIG;
+<span class='ln'> 144</span> 	}
+</div><div class='why'><b>설명</b><br>랙/셀/스테이션 설정이 유효한지 각각 확인합니다. 하나라도 실패하면 여기서 끝입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 145 ~ 146</div><div class='src'><span class='ln'> 145</span> 
+<span class='ln'> 146</span> 	// vexi Count 데이터 저장
+</div><div class='why'><b>설명</b><br>VEXI_Copy_RackSetting_Load: Vexi(장비에 내려받아 둔 설정)에서 베이/레벨/스테이션/수동 시작끝을 이 파일 상자(Rack)로 복사합니다. 설정이 비정상이면 Ready를 0으로 두고 에러를 돌려줍니다. 관련: m_ExtSEnv0(랙·셀), m_ExtSEnv1(스테이션), m_ExtSEnv2(수동 운전 범위). Check_RackEnv_Config / Check_CellEnv_Config / Check_StationEnv_Config 는 원래 프로그램에 있던 ‘설정이 쓸 만한지’ 검사 함수입니다(dev_SRM 쪽).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 147 ~ 152</div><div class='src'><span class='ln'> 147</span> 	Rack.Bay_Count = m_ExtSEnv0.RackConfig.BayCount;
+<span class='ln'> 148</span> 	Rack.Level_Count = m_ExtSEnv0.RackConfig.LvCount;
+<span class='ln'> 149</span> 
+<span class='ln'> 150</span> 	//vexi 저장데이터 적합성 검증
+<span class='ln'> 151</span> 	if(Rack.Bay_Count == 0 || Rack.Bay_Count &gt; MAX_BAY_COUNT)
+<span class='ln'> 152</span> 	{
+</div><div class='why'><b>설명</b><br>베이·레벨 개수를 복사하고, 0이거나 허용 최대를 넘으면 실패합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 153 ~ 158</div><div class='src'><span class='ln'> 153</span> 		return ERR_CONFIG;
+<span class='ln'> 154</span> 	}
+<span class='ln'> 155</span> 
+<span class='ln'> 156</span> 	if(Rack.Level_Count == 0 || Rack.Level_Count &gt; MAX_LEVEL_COUNT)
+<span class='ln'> 157</span> 	{
+<span class='ln'> 158</span> 		return ERR_CONFIG;
+</div><div class='why'><b>설명</b><br>베이·레벨 개수를 복사하고, 0이거나 허용 최대를 넘으면 실패합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 159</div><div class='src'><span class='ln'> 159</span> 	}
+</div><div class='why'><b>설명</b><br>베이·레벨 개수를 복사하고, 0이거나 허용 최대를 넘으면 실패합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 160 ~ 162</div><div class='src'><span class='ln'> 160</span> 
+<span class='ln'> 161</span> 	// vexi Value 데이터 저장
+<span class='ln'> 162</span> 
+</div><div class='why'><b>설명</b><br>VEXI_Copy_RackSetting_Load: Vexi(장비에 내려받아 둔 설정)에서 베이/레벨/스테이션/수동 시작끝을 이 파일 상자(Rack)로 복사합니다. 설정이 비정상이면 Ready를 0으로 두고 에러를 돌려줍니다. 관련: m_ExtSEnv0(랙·셀), m_ExtSEnv1(스테이션), m_ExtSEnv2(수동 운전 범위). Check_RackEnv_Config / Check_CellEnv_Config / Check_StationEnv_Config 는 원래 프로그램에 있던 ‘설정이 쓸 만한지’ 검사 함수입니다(dev_SRM 쪽).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 163 ~ 168</div><div class='src'><span class='ln'> 163</span> 	for(i=0; i&lt;Rack.Bay_Count; i++)
+<span class='ln'> 164</span> 	{
+<span class='ln'> 165</span> 		Rack.Bay_Position[LEFT][i] = (INT32S)m_ExtSEnv0.CellConfig_Left.BayPos[i];
+<span class='ln'> 166</span> 		Rack.Bay_Position[RIGHT][i] = (INT32S)m_ExtSEnv0.CellConfig_Right.BayPos[i];
+<span class='ln'> 167</span> 	}
+<span class='ln'> 168</span> 	for(i=0; i&lt;Rack.Level_Count; i++)
+</div><div class='why'><b>설명</b><br>왼쪽·오른쪽 각각의 베이 정위치(X), 레벨 정위치(Y)를 배열에 넣습니다. 단위는 mm입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 169 ~ 172</div><div class='src'><span class='ln'> 169</span> 	{
+<span class='ln'> 170</span> 		Rack.Level_Position[LEFT][i] = (INT32S)m_ExtSEnv0.CellConfig_Left.LvPos[i];
+<span class='ln'> 171</span> 		Rack.Level_Position[RIGHT][i] = (INT32S)m_ExtSEnv0.CellConfig_Right.LvPos[i];
+<span class='ln'> 172</span> 	}
+</div><div class='why'><b>설명</b><br>왼쪽·오른쪽 각각의 베이 정위치(X), 레벨 정위치(Y)를 배열에 넣습니다. 단위는 mm입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 173</div><div class='src'><span class='ln'> 173</span> 
+</div><div class='why'><b>설명</b><br>VEXI_Copy_RackSetting_Load: Vexi(장비에 내려받아 둔 설정)에서 베이/레벨/스테이션/수동 시작끝을 이 파일 상자(Rack)로 복사합니다. 설정이 비정상이면 Ready를 0으로 두고 에러를 돌려줍니다. 관련: m_ExtSEnv0(랙·셀), m_ExtSEnv1(스테이션), m_ExtSEnv2(수동 운전 범위). Check_RackEnv_Config / Check_CellEnv_Config / Check_StationEnv_Config 는 원래 프로그램에 있던 ‘설정이 쓸 만한지’ 검사 함수입니다(dev_SRM 쪽).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 174 ~ 179</div><div class='src'><span class='ln'> 174</span> 	Rack.Station_Count = m_ExtSEnv1.StationEnv.TotalUseCnt;
+<span class='ln'> 175</span> 
+<span class='ln'> 176</span> 	if(Rack.Station_Count &gt; MAX_STATION_COUNT)
+<span class='ln'> 177</span> 	{
+<span class='ln'> 178</span> 		return ERR_CONFIG;
+<span class='ln'> 179</span> 	}
+</div><div class='why'><b>설명</b><br>쓰는 스테이션 개수와, 스테이션마다의 설정(정위치, 포크 부호, 상·하 오프셋 등)을 통째로 복사합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 180 ~ 181</div><div class='src'><span class='ln'> 180</span> 
+<span class='ln'> 181</span> 	memcpy(Rack.st, m_ExtSEnv1.StationEnv.StationSet, sizeof(StationSet_t)* Rack.Station_Count);
+</div><div class='why'><b>설명</b><br>쓰는 스테이션 개수와, 스테이션마다의 설정(정위치, 포크 부호, 상·하 오프셋 등)을 통째로 복사합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 182</div><div class='src'><span class='ln'> 182</span> 
+</div><div class='why'><b>설명</b><br>VEXI_Copy_RackSetting_Load: Vexi(장비에 내려받아 둔 설정)에서 베이/레벨/스테이션/수동 시작끝을 이 파일 상자(Rack)로 복사합니다. 설정이 비정상이면 Ready를 0으로 두고 에러를 돌려줍니다. 관련: m_ExtSEnv0(랙·셀), m_ExtSEnv1(스테이션), m_ExtSEnv2(수동 운전 범위). Check_RackEnv_Config / Check_CellEnv_Config / Check_StationEnv_Config 는 원래 프로그램에 있던 ‘설정이 쓸 만한지’ 검사 함수입니다(dev_SRM 쪽).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 183 ~ 186</div><div class='src'><span class='ln'> 183</span> 	Rack.Bay_Start = m_ExtSEnv2.TravDrive.ManualDrive.StartPos;
+<span class='ln'> 184</span> 	Rack.Bay_End = m_ExtSEnv2.TravDrive.ManualDrive.EndPos;
+<span class='ln'> 185</span> 	Rack.Level_Start = m_ExtSEnv2.LiftDrive.ManualDrive.StartPos;
+<span class='ln'> 186</span> 	Rack.Level_End = m_ExtSEnv2.LiftDrive.ManualDrive.EndPos;
+</div><div class='why'><b>설명</b><br>수동으로 갈 수 있는 주행/승강 시작·끝 위치를 복사합니다. 나중에 ‘수동 시작/끝에도 설지’ 판단에 씁니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 187</div><div class='src'><span class='ln'> 187</span> 
+</div><div class='why'><b>설명</b><br>VEXI_Copy_RackSetting_Load: Vexi(장비에 내려받아 둔 설정)에서 베이/레벨/스테이션/수동 시작끝을 이 파일 상자(Rack)로 복사합니다. 설정이 비정상이면 Ready를 0으로 두고 에러를 돌려줍니다. 관련: m_ExtSEnv0(랙·셀), m_ExtSEnv1(스테이션), m_ExtSEnv2(수동 운전 범위). Check_RackEnv_Config / Check_CellEnv_Config / Check_StationEnv_Config 는 원래 프로그램에 있던 ‘설정이 쓸 만한지’ 검사 함수입니다(dev_SRM 쪽).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 188</div><div class='src'><span class='ln'> 188</span> 	return OK;
+</div><div class='why'><b>설명</b><br>복사 성공. 아직 정렬 배열은 안 만들었습니다. Build가 이어서 만듭니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 189</div><div class='src'><span class='ln'> 189</span> }
+</div><div class='why'><b>설명</b><br>VEXI_Copy_RackSetting_Load: Vexi(장비에 내려받아 둔 설정)에서 베이/레벨/스테이션/수동 시작끝을 이 파일 상자(Rack)로 복사합니다. 설정이 비정상이면 Ready를 0으로 두고 에러를 돌려줍니다. 관련: m_ExtSEnv0(랙·셀), m_ExtSEnv1(스테이션), m_ExtSEnv2(수동 운전 범위). Check_RackEnv_Config / Check_CellEnv_Config / Check_StationEnv_Config 는 원래 프로그램에 있던 ‘설정이 쓸 만한지’ 검사 함수입니다(dev_SRM 쪽).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 190</div><div class='src'><span class='ln'> 190</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 191 ~ 196</div><div class='src'><span class='ln'> 191</span> static INT08U Ascending_Sort_Allowing_Duplicates_Function(void)
+<span class='ln'> 192</span> {
+<span class='ln'> 193</span> 	INT16U i;
+<span class='ln'> 194</span> 	INT08U s, r;
+<span class='ln'> 195</span> 	RS_Node_t n;
+<span class='ln'> 196</span> 
+</div><div class='why'><b>설명</b><br>Ascending_Sort_Allowing_Duplicates_Function: 복사해 둔 정위치로 ‘왼쪽 주행 줄’, ‘오른쪽 주행 줄’, ‘왼쪽 승강 줄’, ‘오른쪽 승강 줄’ 네 줄을 오름차순으로 만듭니다. 먼저 베이·레벨을 넣고, 그다음 스테이션 정위치(한 점)를 같은 줄에 끼워 넣습니다. 성공하면 Ready=1. 중요: 지금은 스테이션 FROM/TO(점유 구간)는 이 줄에 안 넣습니다. 점유는 나중에 따로 막기만 합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 197 ~ 199</div><div class='src'><span class='ln'> 197</span> 	Rack.Ready = 0;
+<span class='ln'> 198</span> 	memset(Rack.Alignment_Bay_Point_Count, 0, sizeof(Rack.Alignment_Bay_Point_Count));
+<span class='ln'> 199</span> 	memset(Rack.Alignment_Level_Point_Count, 0, sizeof(Rack.Alignment_Level_Point_Count));
+</div><div class='why'><b>설명</b><br>다시 만들 준비가 안 된 상태로 두고, 노드 개수를 0으로 비웁니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 200</div><div class='src'><span class='ln'> 200</span> 
+</div><div class='why'><b>설명</b><br>Ascending_Sort_Allowing_Duplicates_Function: 복사해 둔 정위치로 ‘왼쪽 주행 줄’, ‘오른쪽 주행 줄’, ‘왼쪽 승강 줄’, ‘오른쪽 승강 줄’ 네 줄을 오름차순으로 만듭니다. 먼저 베이·레벨을 넣고, 그다음 스테이션 정위치(한 점)를 같은 줄에 끼워 넣습니다. 성공하면 Ready=1. 중요: 지금은 스테이션 FROM/TO(점유 구간)는 이 줄에 안 넣습니다. 점유는 나중에 따로 막기만 합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 201 ~ 206</div><div class='src'><span class='ln'> 201</span> 	for(s=LEFT; s&lt;=RIGHT; s++)
+<span class='ln'> 202</span> 	{
+<span class='ln'> 203</span> 		for(i=0; i&lt;Rack.Bay_Count; i++)
+<span class='ln'> 204</span> 		{
+<span class='ln'> 205</span> 			n.POSITION = Rack.Bay_Position[s][i];
+<span class='ln'> 206</span> 			n.ID = i+1;
+</div><div class='why'><b>설명</b><br>왼쪽·오른쪽 각각에 대해, 베이 전부와 레벨 전부를 정렬 목록에 넣습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 207 ~ 212</div><div class='src'><span class='ln'> 207</span> 			n.KIND = KIND_BAY;
+<span class='ln'> 208</span> 			n.SIDE = s;
+<span class='ln'> 209</span> 			r = Ascending_sort_function(Rack.Alignment_Bay[s], &amp;Rack.Alignment_Bay_Point_Count[s], MAX_BAY_NODE, n);
+<span class='ln'> 210</span> 			if(r)
+<span class='ln'> 211</span> 				return r;
+<span class='ln'> 212</span> 		}
+</div><div class='why'><b>설명</b><br>왼쪽·오른쪽 각각에 대해, 베이 전부와 레벨 전부를 정렬 목록에 넣습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 213 ~ 218</div><div class='src'><span class='ln'> 213</span> 		for(i=0; i&lt;Rack.Level_Count; i++)
+<span class='ln'> 214</span> 		{
+<span class='ln'> 215</span> 			n.POSITION = Rack.Level_Position[s][i];
+<span class='ln'> 216</span> 			n.ID = i+1;
+<span class='ln'> 217</span> 			n.KIND = KIND_LEVEL;
+<span class='ln'> 218</span> 			n.SIDE = s;
+</div><div class='why'><b>설명</b><br>왼쪽·오른쪽 각각에 대해, 베이 전부와 레벨 전부를 정렬 목록에 넣습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 219 ~ 223</div><div class='src'><span class='ln'> 219</span> 			r = Ascending_sort_function(Rack.Alignment_Level[s], &amp;Rack.Alignment_Level_Point_Count[s], MAX_LEVEL_NODE, n);
+<span class='ln'> 220</span> 			if(r)
+<span class='ln'> 221</span> 				return r;
+<span class='ln'> 222</span> 		}
+<span class='ln'> 223</span> 	}
+</div><div class='why'><b>설명</b><br>왼쪽·오른쪽 각각에 대해, 베이 전부와 레벨 전부를 정렬 목록에 넣습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 224</div><div class='src'><span class='ln'> 224</span> 
+</div><div class='why'><b>설명</b><br>Ascending_Sort_Allowing_Duplicates_Function: 복사해 둔 정위치로 ‘왼쪽 주행 줄’, ‘오른쪽 주행 줄’, ‘왼쪽 승강 줄’, ‘오른쪽 승강 줄’ 네 줄을 오름차순으로 만듭니다. 먼저 베이·레벨을 넣고, 그다음 스테이션 정위치(한 점)를 같은 줄에 끼워 넣습니다. 성공하면 Ready=1. 중요: 지금은 스테이션 FROM/TO(점유 구간)는 이 줄에 안 넣습니다. 점유는 나중에 따로 막기만 합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 225 ~ 230</div><div class='src'><span class='ln'> 225</span> 	for(i=0; i&lt;Rack.Station_Count; i++)
+<span class='ln'> 226</span> 	{
+<span class='ln'> 227</span> 		s=(Rack.st[i].ForkDepth&lt;0) ? LEFT: RIGHT;
+<span class='ln'> 228</span> 		n.ID = i+1;
+<span class='ln'> 229</span> 		n.KIND = KIND_STATION;
+<span class='ln'> 230</span> 		n.SIDE = s;
+</div><div class='why'><b>설명</b><br>스테이션마다: 포크 부호로 왼쪽/오른쪽을 정한 뒤, 주행 정위치는 주행 줄에, 승강 정위치는 승강 줄에 넣습니다. (승강 줄에는 상·하 오프셋을 더한 값이 아니라 ‘기본 승강 정위치’만 넣습니다. 수동으로 설 때는 StepLevel이 화물 유무에 따라 상/하를 따로 계산합니다.)</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 231 ~ 236</div><div class='src'><span class='ln'> 231</span> 
+<span class='ln'> 232</span> 		n.POSITION = Rack.st[i].InPosition.TravPos;
+<span class='ln'> 233</span> 		r = Ascending_sort_function(Rack.Alignment_Bay[s], &amp;Rack.Alignment_Bay_Point_Count[s], MAX_BAY_NODE, n);
+<span class='ln'> 234</span> 		if(r)
+<span class='ln'> 235</span> 			return r;
+<span class='ln'> 236</span> 
+</div><div class='why'><b>설명</b><br>스테이션마다: 포크 부호로 왼쪽/오른쪽을 정한 뒤, 주행 정위치는 주행 줄에, 승강 정위치는 승강 줄에 넣습니다. (승강 줄에는 상·하 오프셋을 더한 값이 아니라 ‘기본 승강 정위치’만 넣습니다. 수동으로 설 때는 StepLevel이 화물 유무에 따라 상/하를 따로 계산합니다.)</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 237 ~ 241</div><div class='src'><span class='ln'> 237</span> 		n.POSITION = Rack.st[i].InPosition.LiftPos;
+<span class='ln'> 238</span> 		r = Ascending_sort_function(Rack.Alignment_Level[s], &amp;Rack.Alignment_Level_Point_Count[s], MAX_LEVEL_NODE, n);
+<span class='ln'> 239</span> 		if(r)
+<span class='ln'> 240</span> 			return r;
+<span class='ln'> 241</span> 	}
+</div><div class='why'><b>설명</b><br>스테이션마다: 포크 부호로 왼쪽/오른쪽을 정한 뒤, 주행 정위치는 주행 줄에, 승강 정위치는 승강 줄에 넣습니다. (승강 줄에는 상·하 오프셋을 더한 값이 아니라 ‘기본 승강 정위치’만 넣습니다. 수동으로 설 때는 StepLevel이 화물 유무에 따라 상/하를 따로 계산합니다.)</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 242 ~ 243</div><div class='src'><span class='ln'> 242</span> 	Rack.Ready = 1;
+<span class='ln'> 243</span> 	return OK;
+</div><div class='why'><b>설명</b><br>다 넣었으면 Ready=1. 이제 Locate/Step 등을 쓸 수 있습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 244</div><div class='src'><span class='ln'> 244</span> }
+</div><div class='why'><b>설명</b><br>Ascending_Sort_Allowing_Duplicates_Function: 복사해 둔 정위치로 ‘왼쪽 주행 줄’, ‘오른쪽 주행 줄’, ‘왼쪽 승강 줄’, ‘오른쪽 승강 줄’ 네 줄을 오름차순으로 만듭니다. 먼저 베이·레벨을 넣고, 그다음 스테이션 정위치(한 점)를 같은 줄에 끼워 넣습니다. 성공하면 Ready=1. 중요: 지금은 스테이션 FROM/TO(점유 구간)는 이 줄에 안 넣습니다. 점유는 나중에 따로 막기만 합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 245</div><div class='src'><span class='ln'> 245</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='sec-banner'>4. 바깥에서 부르는 초기화 · 점 꺼내기</div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 246 ~ 251</div><div class='src'><span class='ln'> 246</span> //외부 호출 가능 함수
+<span class='ln'> 247</span> 
+<span class='ln'> 248</span> INT08U RackSetting_Init(void) //부팅 0x95, 0x99 수신후 호출
+<span class='ln'> 249</span> {
+<span class='ln'> 250</span> 	INT08U r = VEXI_Copy_RackSetting_Load();
+<span class='ln'> 251</span> 	if(r)
+</div><div class='why'><b>설명</b><br>RackSetting_Init: 바깥에서 부를 수 있는 ‘복사+정렬’ 한 번에 하기. 부팅이나 설정 다시 받은 뒤 호출됩니다. 실제로는 InitAll / InitFull이 더 자주 쓰입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 252 ~ 254</div><div class='src'><span class='ln'> 252</span> 		return r;
+<span class='ln'> 253</span> 	return Ascending_Sort_Allowing_Duplicates_Function();
+<span class='ln'> 254</span> }
+</div><div class='why'><b>설명</b><br>RackSetting_Init: 바깥에서 부를 수 있는 ‘복사+정렬’ 한 번에 하기. 부팅이나 설정 다시 받은 뒤 호출됩니다. 실제로는 InitAll / InitFull이 더 자주 쓰입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 255</div><div class='src'><span class='ln'> 255</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 256 ~ 259</div><div class='src'><span class='ln'> 256</span> INT08U RackSetting_Isready(void)
+<span class='ln'> 257</span> {
+<span class='ln'> 258</span> 	return Rack.Ready;
+<span class='ln'> 259</span> }
+</div><div class='why'><b>설명</b><br>Ready 깃발만 돌려줍니다. 1이면 정렬이 끝난 상태.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 260</div><div class='src'><span class='ln'> 260</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 261 ~ 266</div><div class='src'><span class='ln'> 261</span> INT16U RackSetting_GetBayPointCount(INT08U side)
+<span class='ln'> 262</span> {
+<span class='ln'> 263</span> 	return Rack.Alignment_Bay_Point_Count[side &amp; 1];
+<span class='ln'> 264</span> }
+<span class='ln'> 265</span> 
+<span class='ln'> 266</span> INT16U RackSetting_GetLevelPointCount(INT08U side)
+</div><div class='why'><b>설명</b><br>왼쪽/오른쪽 주행 줄·승강 줄에 점이 몇 개인지 알려 줍니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 267 ~ 269</div><div class='src'><span class='ln'> 267</span> {
+<span class='ln'> 268</span> 	return Rack.Alignment_Level_Point_Count[side &amp; 1];
+<span class='ln'> 269</span> }
+</div><div class='why'><b>설명</b><br>왼쪽/오른쪽 주행 줄·승강 줄에 점이 몇 개인지 알려 줍니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 270 ~ 272</div><div class='src'><span class='ln'> 270</span> 
+<span class='ln'> 271</span> //정렬 노드 검사 범위밖이면 0반환하고 에러
+<span class='ln'> 272</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 273 ~ 278</div><div class='src'><span class='ln'> 273</span> INT08U RackSetting_GetBayPoint(INT08U side, INT16U idx, INT32S* pos, INT16U* id, INT08U* kind)
+<span class='ln'> 274</span> {
+<span class='ln'> 275</span> 	side &amp;= 1;
+<span class='ln'> 276</span> 
+<span class='ln'> 277</span> 	if(idx &gt;= Rack.Alignment_Bay_Point_Count[side])
+<span class='ln'> 278</span> 		return 0;
+</div><div class='why'><b>설명</b><br>정렬 줄에서 N번째 점의 위치·번호·종류를 꺼내 줍니다. 범위 밖이면 0. 수동 함수나 디버그에서 ‘목록을 하나씩 보고 싶을 때’ 씁니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 279 ~ 284</div><div class='src'><span class='ln'> 279</span> 	*pos = Rack.Alignment_Bay[side][idx].POSITION;
+<span class='ln'> 280</span> 	*id = Rack.Alignment_Bay[side][idx].ID;
+<span class='ln'> 281</span> 	*kind = Rack.Alignment_Bay[side][idx].KIND;
+<span class='ln'> 282</span> 
+<span class='ln'> 283</span> 	return 1;
+<span class='ln'> 284</span> }
+</div><div class='why'><b>설명</b><br>정렬 줄에서 N번째 점의 위치·번호·종류를 꺼내 줍니다. 범위 밖이면 0. 수동 함수나 디버그에서 ‘목록을 하나씩 보고 싶을 때’ 씁니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 285 ~ 290</div><div class='src'><span class='ln'> 285</span> 
+<span class='ln'> 286</span> INT08U RackSetting_GetLevelPoint(INT08U side, INT16U idx, INT32S* pos, INT16U* id, INT08U* kind)
+<span class='ln'> 287</span> {
+<span class='ln'> 288</span> 	side &amp;= 1;
+<span class='ln'> 289</span> 
+<span class='ln'> 290</span> 	if(idx &gt;= Rack.Alignment_Level_Point_Count[side])
+</div><div class='why'><b>설명</b><br>정렬 줄에서 N번째 점의 위치·번호·종류를 꺼내 줍니다. 범위 밖이면 0. 수동 함수나 디버그에서 ‘목록을 하나씩 보고 싶을 때’ 씁니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 291 ~ 296</div><div class='src'><span class='ln'> 291</span> 		return 0;
+<span class='ln'> 292</span> 	*pos = Rack.Alignment_Level[side][idx].POSITION;
+<span class='ln'> 293</span> 	*id = Rack.Alignment_Level[side][idx].ID;
+<span class='ln'> 294</span> 	*kind = Rack.Alignment_Level[side][idx].KIND;
+<span class='ln'> 295</span> 
+<span class='ln'> 296</span> 	return 1;
+</div><div class='why'><b>설명</b><br>정렬 줄에서 N번째 점의 위치·번호·종류를 꺼내 줍니다. 범위 밖이면 0. 수동 함수나 디버그에서 ‘목록을 하나씩 보고 싶을 때’ 씁니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 297</div><div class='src'><span class='ln'> 297</span> }
+</div><div class='why'><b>설명</b><br>정렬 줄에서 N번째 점의 위치·번호·종류를 꺼내 줍니다. 범위 밖이면 0. 수동 함수나 디버그에서 ‘목록을 하나씩 보고 싶을 때’ 씁니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 298</div><div class='src'><span class='ln'> 298</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='sec-banner'>5. 금지랙 복사 · 막힌 칸 · 지금 위치 번호 · 수동 다음 위치</div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 299 ~ 301</div><div class='src'><span class='ln'> 299</span> ///---------------------------------------------
+<span class='ln'> 300</span> /// 위치 판정 기준 Function
+<span class='ln'> 301</span> ///---------------------------------------------
+</div><div class='why'><b>설명</b><br>여기서부터 ‘지금 어디인지 / 다음에 어디로 갈지 / 금지칸인지’ 판정에 쓰는 부분입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 302 ~ 303</div><div class='src'><span class='ln'> 302</span> 
+<span class='ln'> 303</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 304 ~ 309</div><div class='src'><span class='ln'> 304</span> typedef struct
+<span class='ln'> 305</span> {
+<span class='ln'> 306</span> 	INT08U Fork_Type;                                    //포크 종류(싱글딥/더블딥) 금지랙 행 판정용
+<span class='ln'> 307</span> 	INT08U Prohibit_Count;                               //금지랙 갯수(ProhibitRack.Count)
+<span class='ln'> 308</span> 	InhibitRackSet_t Prohibit[MAX_INH_RACK_COUNT];       //Vexi 금지랙 복사본(Row_Apply / Bay_No / Lv_No
+<span class='ln'> 309</span> 	INT08U Ready;                                        // 1= 복사완료
+</div><div class='why'><b>설명</b><br>금지랙(쓰지 말라고 Vexi에 적어 둔 칸)과 포크 종류를 따로 복사해 두는 작은 상자입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 310</div><div class='src'><span class='ln'> 310</span> } ProhibitRackExt_t;
+</div><div class='why'><b>설명</b><br>금지랙(쓰지 말라고 Vexi에 적어 둔 칸)과 포크 종류를 따로 복사해 두는 작은 상자입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 311 ~ 315</div><div class='src'><span class='ln'> 311</span> 
+<span class='ln'> 312</span> static ProhibitRackExt_t RackExt;
+<span class='ln'> 313</span> 
+<span class='ln'> 314</span> // 금지랙과 포크종류 복사
+<span class='ln'> 315</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 316 ~ 321</div><div class='src'><span class='ln'> 316</span> static INT08U VEXI_Copy_ProhibitRackSetting_LoadExt(void)
+<span class='ln'> 317</span> {
+<span class='ln'> 318</span> 	RackExt.Ready = 0;
+<span class='ln'> 319</span> 
+<span class='ln'> 320</span> 	RackExt.Fork_Type = m_ExtSEnv.Machine.mType.Fork_Type;
+<span class='ln'> 321</span> 
+</div><div class='why'><b>설명</b><br>VEXI_Copy_ProhibitRackSetting_LoadExt: 금지랙 목록과 포크 종류를 복사합니다. InitAll이 호출합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 322 ~ 327</div><div class='src'><span class='ln'> 322</span> 	RackExt.Prohibit_Count = m_ExtSEnv1.ProhibitRack.Count;
+<span class='ln'> 323</span> 	if(RackExt.Prohibit_Count &gt; MAX_INH_RACK_COUNT)
+<span class='ln'> 324</span> 	{
+<span class='ln'> 325</span> 		return ERR_CONFIG;
+<span class='ln'> 326</span> 	}
+<span class='ln'> 327</span> 	memcpy(RackExt.Prohibit, m_ExtSEnv1.ProhibitRack.SetData, sizeof(InhibitRackSet_t)* RackExt.Prohibit_Count);
+</div><div class='why'><b>설명</b><br>VEXI_Copy_ProhibitRackSetting_LoadExt: 금지랙 목록과 포크 종류를 복사합니다. InitAll이 호출합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 328 ~ 331</div><div class='src'><span class='ln'> 328</span> 
+<span class='ln'> 329</span> 	RackExt.Ready = 1;
+<span class='ln'> 330</span> 	return OK;
+<span class='ln'> 331</span> }
+</div><div class='why'><b>설명</b><br>VEXI_Copy_ProhibitRackSetting_LoadExt: 금지랙 목록과 포크 종류를 복사합니다. InitAll이 호출합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 332 ~ 334</div><div class='src'><span class='ln'> 332</span> 
+<span class='ln'> 333</span> //외부 호출: 기존 RackSetting_Init() 대신 이 함수를 호출(부팅, 0x95, 0x99 금지랙 수신 후)
+<span class='ln'> 334</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 335 ~ 340</div><div class='src'><span class='ln'> 335</span> INT08U RackSetting_InitAll(void)
+<span class='ln'> 336</span> {
+<span class='ln'> 337</span> 	INT08U r;
+<span class='ln'> 338</span> 
+<span class='ln'> 339</span> 	RackExt.Ready = 0;
+<span class='ln'> 340</span> 
+</div><div class='why'><b>설명</b><br>RackSetting_InitAll: 정렬 만들고 + 금지랙도 복사. 점유(FROM/TO)까지 읽으려면 InitFull을 써야 합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 341 ~ 346</div><div class='src'><span class='ln'> 341</span> 	r = RackSetting_Init();
+<span class='ln'> 342</span> 	if(r)
+<span class='ln'> 343</span> 		return r;
+<span class='ln'> 344</span> 
+<span class='ln'> 345</span> 	return VEXI_Copy_ProhibitRackSetting_LoadExt();
+<span class='ln'> 346</span> }
+</div><div class='why'><b>설명</b><br>RackSetting_InitAll: 정렬 만들고 + 금지랙도 복사. 점유(FROM/TO)까지 읽으려면 InitFull을 써야 합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 347</div><div class='src'><span class='ln'> 347</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 348 ~ 352</div><div class='src'><span class='ln'> 348</span> //두 위치간 거리
+<span class='ln'> 349</span> static INT32S Abs_Diff(INT32S a, INT32S b)
+<span class='ln'> 350</span> {
+<span class='ln'> 351</span> 	return (a&gt;b) ? (a-b) : (b-a);
+<span class='ln'> 352</span> }
+</div><div class='why'><b>설명</b><br>두 숫자의 거리(절댓값). 최근접 칸을 찾을 때 씁니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 353</div><div class='src'><span class='ln'> 353</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 354 ~ 359</div><div class='src'><span class='ln'> 354</span> //Kind(베이 또는 레벨) 노드 중 Position과 가장 가까운 노드 표기, 거리가 같으면 위치가 작은 쪽, 없으면 0
+<span class='ln'> 355</span> static INT16U Nearest_ID(const RS_Node_t* a, INT16U cnt, INT32S pos, INT08U kind)
+<span class='ln'> 356</span> {
+<span class='ln'> 357</span> 	INT16U i;
+<span class='ln'> 358</span> 	INT16U id = 0;
+<span class='ln'> 359</span> 	INT32S d;
+</div><div class='why'><b>설명</b><br>Nearest_ID: 정렬 줄에서 ‘특정 종류(베이 또는 레벨)’만 모아, 지금 위치에 가장 가까운 번호(ID)를 고릅니다. 거리가 같으면 먼저 갱신된 쪽(더 작은 위치 쪽 우선 경향). 없으면 0.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 360 ~ 365</div><div class='src'><span class='ln'> 360</span> 	INT32S dmin = 0X7FFFFFFF;
+<span class='ln'> 361</span> 
+<span class='ln'> 362</span> 	for(i = 0; i &lt; cnt; i++)
+<span class='ln'> 363</span> 	{
+<span class='ln'> 364</span> 		if(a[i].KIND != kind)
+<span class='ln'> 365</span> 			continue;
+</div><div class='why'><b>설명</b><br>Nearest_ID: 정렬 줄에서 ‘특정 종류(베이 또는 레벨)’만 모아, 지금 위치에 가장 가까운 번호(ID)를 고릅니다. 거리가 같으면 먼저 갱신된 쪽(더 작은 위치 쪽 우선 경향). 없으면 0.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 366 ~ 371</div><div class='src'><span class='ln'> 366</span> 
+<span class='ln'> 367</span> 		d=Abs_Diff(a[i].POSITION, pos);
+<span class='ln'> 368</span> 		if(d &lt; dmin)
+<span class='ln'> 369</span> 		{
+<span class='ln'> 370</span> 			dmin = d;
+<span class='ln'> 371</span> 			id = a[i].ID;
+</div><div class='why'><b>설명</b><br>Nearest_ID: 정렬 줄에서 ‘특정 종류(베이 또는 레벨)’만 모아, 지금 위치에 가장 가까운 번호(ID)를 고릅니다. 거리가 같으면 먼저 갱신된 쪽(더 작은 위치 쪽 우선 경향). 없으면 0.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 372 ~ 376</div><div class='src'><span class='ln'> 372</span> 		}
+<span class='ln'> 373</span> 	}
+<span class='ln'> 374</span> 
+<span class='ln'> 375</span> 	return id;
+<span class='ln'> 376</span> }
+</div><div class='why'><b>설명</b><br>Nearest_ID: 정렬 줄에서 ‘특정 종류(베이 또는 레벨)’만 모아, 지금 위치에 가장 가까운 번호(ID)를 고릅니다. 거리가 같으면 먼저 갱신된 쪽(더 작은 위치 쪽 우선 경향). 없으면 0.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 377</div><div class='src'><span class='ln'> 377</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 378 ~ 382</div><div class='src'><span class='ln'> 378</span> //금지랙 칸인지 검사(기존 Check_Prohibit_Rack과 동일 규칙)
+<span class='ln'> 379</span> //   항목의 Bay_No/Lv_No 가 0 이면 "전체", Row_Apply 가 0 이면 "모든 행"
+<span class='ln'> 380</span> //   칸의 행: 좌측 = 1, 우측 = 싱글딥 2 / 더블딥 4 (기존 PosFork1.Row_ID 와 같은 규칙)
+<span class='ln'> 381</span> 
+<span class='ln'> 382</span> static INT08U Is_Station_Blocked(INT08U side, INT16U bay, INT08U level);	// 파일 맨 아래에 정의 (스테이션 점유 범위)
+</div><div class='why'><b>설명</b><br>앞으로 나올 ‘스테이션이 차지한 칸인가’ 함수를 미리 알려 둡니다(아래에서 정의).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 383</div><div class='src'><span class='ln'> 383</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 384 ~ 389</div><div class='src'><span class='ln'> 384</span> static INT08U Is_Prohibited(INT08U side, INT16U bay, INT08U level)
+<span class='ln'> 385</span> {
+<span class='ln'> 386</span> 	INT08U i;
+<span class='ln'> 387</span> 	INT08U cell_row;
+<span class='ln'> 388</span> 	INT08U row;
+<span class='ln'> 389</span> 	cell_row = (side == LEFT) ? 1 : ((RackExt.Fork_Type == FORK_TYPE_SINGLE_DEEP) ? 2 : 4);
+</div><div class='why'><b>설명</b><br>Is_Prohibited: 이 칸(쪽, 베이, 레벨)을 쓰면 안 되는지. 먼저 Vexi 금지랙 규칙을 그대로 흉내 내고, 아니면 스테이션 점유(Is_Station_Blocked)를 봅니다. 행(열) 규칙은 원래 Check_Prohibit_Rack과 같게 맞춰 두었습니다. 관련: 수동 StepBay/StepLevel이 막힌 칸을 건너뛸 때, 그리고(간접적으로) 작업 거절 쪽과 같은 개념을 공유합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 390 ~ 395</div><div class='src'><span class='ln'> 390</span> 	for(i=0; i&lt;RackExt.Prohibit_Count; i++)
+<span class='ln'> 391</span> 	{
+<span class='ln'> 392</span> 		row = RackExt.Prohibit[i].Row_Apply;
+<span class='ln'> 393</span> 		if((row == 0) &amp;&amp; (RackExt.Prohibit[i].Bay_No == 0) &amp;&amp; (RackExt.Prohibit[i].Lv_No == 0))
+<span class='ln'> 394</span> 			continue;		// 빈 항목
+<span class='ln'> 395</span> 		if(!(((RackExt.Prohibit[i].Bay_No == bay) &amp;&amp; (RackExt.Prohibit[i].Lv_No == level)) ||
+</div><div class='why'><b>설명</b><br>Is_Prohibited: 이 칸(쪽, 베이, 레벨)을 쓰면 안 되는지. 먼저 Vexi 금지랙 규칙을 그대로 흉내 내고, 아니면 스테이션 점유(Is_Station_Blocked)를 봅니다. 행(열) 규칙은 원래 Check_Prohibit_Rack과 같게 맞춰 두었습니다. 관련: 수동 StepBay/StepLevel이 막힌 칸을 건너뛸 때, 그리고(간접적으로) 작업 거절 쪽과 같은 개념을 공유합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 396 ~ 401</div><div class='src'><span class='ln'> 396</span> 			 ((RackExt.Prohibit[i].Bay_No == bay) &amp;&amp; (RackExt.Prohibit[i].Lv_No == 0)) ||
+<span class='ln'> 397</span> 			 ((RackExt.Prohibit[i].Bay_No == 0) &amp;&amp; (RackExt.Prohibit[i].Lv_No == level))))
+<span class='ln'> 398</span> 			continue;		// 이 칸이 아님
+<span class='ln'> 399</span> 		if(row == 0)
+<span class='ln'> 400</span> 			return 1;
+<span class='ln'> 401</span> 		if(RackExt.Fork_Type == FORK_TYPE_SINGLE_DEEP)
+</div><div class='why'><b>설명</b><br>Is_Prohibited: 이 칸(쪽, 베이, 레벨)을 쓰면 안 되는지. 먼저 Vexi 금지랙 규칙을 그대로 흉내 내고, 아니면 스테이션 점유(Is_Station_Blocked)를 봅니다. 행(열) 규칙은 원래 Check_Prohibit_Rack과 같게 맞춰 두었습니다. 관련: 수동 StepBay/StepLevel이 막힌 칸을 건너뛸 때, 그리고(간접적으로) 작업 거절 쪽과 같은 개념을 공유합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 402 ~ 407</div><div class='src'><span class='ln'> 402</span> 		{
+<span class='ln'> 403</span> 			if(cell_row == row)
+<span class='ln'> 404</span> 				return 1;
+<span class='ln'> 405</span> 		}
+<span class='ln'> 406</span> 		else if((RackExt.Fork_Type == FORK_TYPE_DOUBLE_DEEP_2POS) || (RackExt.Fork_Type == FORK_TYPE_DOUBLE_DEEP_3POS))
+<span class='ln'> 407</span> 		{
+</div><div class='why'><b>설명</b><br>Is_Prohibited: 이 칸(쪽, 베이, 레벨)을 쓰면 안 되는지. 먼저 Vexi 금지랙 규칙을 그대로 흉내 내고, 아니면 스테이션 점유(Is_Station_Blocked)를 봅니다. 행(열) 규칙은 원래 Check_Prohibit_Rack과 같게 맞춰 두었습니다. 관련: 수동 StepBay/StepLevel이 막힌 칸을 건너뛸 때, 그리고(간접적으로) 작업 거절 쪽과 같은 개념을 공유합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 408 ~ 413</div><div class='src'><span class='ln'> 408</span> 			if(row == 1)
+<span class='ln'> 409</span> 			{
+<span class='ln'> 410</span> 				if(cell_row == 1)
+<span class='ln'> 411</span> 					return 1;
+<span class='ln'> 412</span> 			}
+<span class='ln'> 413</span> 			else if(row == 2)
+</div><div class='why'><b>설명</b><br>Is_Prohibited: 이 칸(쪽, 베이, 레벨)을 쓰면 안 되는지. 먼저 Vexi 금지랙 규칙을 그대로 흉내 내고, 아니면 스테이션 점유(Is_Station_Blocked)를 봅니다. 행(열) 규칙은 원래 Check_Prohibit_Rack과 같게 맞춰 두었습니다. 관련: 수동 StepBay/StepLevel이 막힌 칸을 건너뛸 때, 그리고(간접적으로) 작업 거절 쪽과 같은 개념을 공유합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 414 ~ 419</div><div class='src'><span class='ln'> 414</span> 			{
+<span class='ln'> 415</span> 				if((cell_row == 1) || (cell_row == 2))
+<span class='ln'> 416</span> 					return 1;
+<span class='ln'> 417</span> 			}
+<span class='ln'> 418</span> 			else if(row == 3)
+<span class='ln'> 419</span> 			{
+</div><div class='why'><b>설명</b><br>Is_Prohibited: 이 칸(쪽, 베이, 레벨)을 쓰면 안 되는지. 먼저 Vexi 금지랙 규칙을 그대로 흉내 내고, 아니면 스테이션 점유(Is_Station_Blocked)를 봅니다. 행(열) 규칙은 원래 Check_Prohibit_Rack과 같게 맞춰 두었습니다. 관련: 수동 StepBay/StepLevel이 막힌 칸을 건너뛸 때, 그리고(간접적으로) 작업 거절 쪽과 같은 개념을 공유합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 420 ~ 425</div><div class='src'><span class='ln'> 420</span> 				if((cell_row == 3) || (cell_row == 4))
+<span class='ln'> 421</span> 					return 1;
+<span class='ln'> 422</span> 			}
+<span class='ln'> 423</span> 			else if(row == 4)
+<span class='ln'> 424</span> 			{
+<span class='ln'> 425</span> 				if(cell_row == 4)
+</div><div class='why'><b>설명</b><br>Is_Prohibited: 이 칸(쪽, 베이, 레벨)을 쓰면 안 되는지. 먼저 Vexi 금지랙 규칙을 그대로 흉내 내고, 아니면 스테이션 점유(Is_Station_Blocked)를 봅니다. 행(열) 규칙은 원래 Check_Prohibit_Rack과 같게 맞춰 두었습니다. 관련: 수동 StepBay/StepLevel이 막힌 칸을 건너뛸 때, 그리고(간접적으로) 작업 거절 쪽과 같은 개념을 공유합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 426 ~ 431</div><div class='src'><span class='ln'> 426</span> 					return 1;
+<span class='ln'> 427</span> 			}
+<span class='ln'> 428</span> 		}
+<span class='ln'> 429</span> 	}
+<span class='ln'> 430</span> 	return Is_Station_Blocked(side, bay, level);	// Vexi 금지랙에 없으면 스테이션이 차지한 칸인지 추가 검사
+<span class='ln'> 431</span> }
+</div><div class='why'><b>설명</b><br>Is_Prohibited: 이 칸(쪽, 베이, 레벨)을 쓰면 안 되는지. 먼저 Vexi 금지랙 규칙을 그대로 흉내 내고, 아니면 스테이션 점유(Is_Station_Blocked)를 봅니다. 행(열) 규칙은 원래 Check_Prohibit_Rack과 같게 맞춰 두었습니다. 관련: 수동 StepBay/StepLevel이 막힌 칸을 건너뛸 때, 그리고(간접적으로) 작업 거절 쪽과 같은 개념을 공유합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 432 ~ 437</div><div class='src'><span class='ln'> 432</span> // 현재 위치 판정
+<span class='ln'> 433</span> //   베이/레벨 번호는 항상 가장 가까운 번호를 표시하고,
+<span class='ln'> 434</span> //   스테이션 값과 일치하면 스테이션 번호(st_no)를 추가로 표시 (일치하지 않으면 0)
+<span class='ln'> 435</span> //   bay_tol / level_tol : 일치로 보는 허용 거리(mm)
+<span class='ln'> 436</span> //   스테이션 승강 위치는 상위치(LiftPos + LevelUpOffset), 하위치(LiftPos + LevelDnOffset) 둘 중 하나와 일치하면 인정
+<span class='ln'> 437</span> // 반환 : 1 = 유효, 0 = 아직 준비 안 됨 (호출하는 쪽이 기존 결과를 써야 함)
+</div><div class='why'><b>설명</b><br>RackSetting_Locate: ‘지금 크레인이 어느 스테이션/베이/레벨 근처인가’ 번호를 냅니다. 베이·레벨은 가장 가까운 정위치 번호. 스테이션은 주행이 정위치 허용거리 안이고, 승강이 상위치 또는 하위치 허용거리 안일 때만 번호. 관련: Check_Trav_Lift_Position_No_RackSetting(dev_SRM.c)이 이 함수로 번호를 채움. 수동 REV_PCE도 ‘지금 레벨’을 알려고 부름. 주의: 막힌 칸을 번호에서 빼는 처리는 아직 없음. 점유 FROM/TO로 ‘스테이션 번호’를 내지는 않음.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 438 ~ 443</div><div class='src'><span class='ln'> 438</span> INT08U RackSetting_Locate(INT08U side, INT32S cur_bay_pos, INT32S cur_level_pos,
+<span class='ln'> 439</span> 						  INT32S bay_tol, INT32S level_tol,
+<span class='ln'> 440</span> 						  INT08U* st_no, INT16U* bay_no, INT08U* level_no)
+<span class='ln'> 441</span> {
+<span class='ln'> 442</span> 	INT16U i;
+<span class='ln'> 443</span> 	INT32S lift_up, lift_dn;
+</div><div class='why'><b>설명</b><br>RackSetting_Locate: ‘지금 크레인이 어느 스테이션/베이/레벨 근처인가’ 번호를 냅니다. 베이·레벨은 가장 가까운 정위치 번호. 스테이션은 주행이 정위치 허용거리 안이고, 승강이 상위치 또는 하위치 허용거리 안일 때만 번호. 관련: Check_Trav_Lift_Position_No_RackSetting(dev_SRM.c)이 이 함수로 번호를 채움. 수동 REV_PCE도 ‘지금 레벨’을 알려고 부름. 주의: 막힌 칸을 번호에서 빼는 처리는 아직 없음. 점유 FROM/TO로 ‘스테이션 번호’를 내지는 않음.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 444 ~ 449</div><div class='src'><span class='ln'> 444</span> 	*st_no = 0;
+<span class='ln'> 445</span> 	*bay_no = 0;
+<span class='ln'> 446</span> 	*level_no = 0;
+<span class='ln'> 447</span> 	if(!Rack.Ready)
+<span class='ln'> 448</span> 		return 0;
+<span class='ln'> 449</span> 	side &amp;= 1;
+</div><div class='why'><b>설명</b><br>RackSetting_Locate: ‘지금 크레인이 어느 스테이션/베이/레벨 근처인가’ 번호를 냅니다. 베이·레벨은 가장 가까운 정위치 번호. 스테이션은 주행이 정위치 허용거리 안이고, 승강이 상위치 또는 하위치 허용거리 안일 때만 번호. 관련: Check_Trav_Lift_Position_No_RackSetting(dev_SRM.c)이 이 함수로 번호를 채움. 수동 REV_PCE도 ‘지금 레벨’을 알려고 부름. 주의: 막힌 칸을 번호에서 빼는 처리는 아직 없음. 점유 FROM/TO로 ‘스테이션 번호’를 내지는 않음.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 450 ~ 455</div><div class='src'><span class='ln'> 450</span> 	*bay_no = Nearest_ID(Rack.Alignment_Bay[side], Rack.Alignment_Bay_Point_Count[side], cur_bay_pos, KIND_BAY);
+<span class='ln'> 451</span> 	*level_no = (INT08U)Nearest_ID(Rack.Alignment_Level[side], Rack.Alignment_Level_Point_Count[side], cur_level_pos, KIND_LEVEL);
+<span class='ln'> 452</span> 	for(i=0; i&lt;Rack.Station_Count; i++)
+<span class='ln'> 453</span> 	{
+<span class='ln'> 454</span> 		if(((Rack.st[i].ForkDepth &lt; 0) ? LEFT : RIGHT) != side)
+<span class='ln'> 455</span> 			continue;
+</div><div class='why'><b>설명</b><br>RackSetting_Locate: ‘지금 크레인이 어느 스테이션/베이/레벨 근처인가’ 번호를 냅니다. 베이·레벨은 가장 가까운 정위치 번호. 스테이션은 주행이 정위치 허용거리 안이고, 승강이 상위치 또는 하위치 허용거리 안일 때만 번호. 관련: Check_Trav_Lift_Position_No_RackSetting(dev_SRM.c)이 이 함수로 번호를 채움. 수동 REV_PCE도 ‘지금 레벨’을 알려고 부름. 주의: 막힌 칸을 번호에서 빼는 처리는 아직 없음. 점유 FROM/TO로 ‘스테이션 번호’를 내지는 않음.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 456 ~ 461</div><div class='src'><span class='ln'> 456</span> 		if(Abs_Diff(Rack.st[i].InPosition.TravPos, cur_bay_pos) &gt; bay_tol)
+<span class='ln'> 457</span> 			continue;
+<span class='ln'> 458</span> 		lift_up = Rack.st[i].InPosition.LiftPos + (INT32S)Rack.st[i].LevelUpOffset;
+<span class='ln'> 459</span> 		lift_dn = Rack.st[i].InPosition.LiftPos + (INT32S)Rack.st[i].LevelDnOffset;
+<span class='ln'> 460</span> 		if((Abs_Diff(lift_up, cur_level_pos) &lt;= level_tol) ||
+<span class='ln'> 461</span> 		   (Abs_Diff(lift_dn, cur_level_pos) &lt;= level_tol))
+</div><div class='why'><b>설명</b><br>RackSetting_Locate: ‘지금 크레인이 어느 스테이션/베이/레벨 근처인가’ 번호를 냅니다. 베이·레벨은 가장 가까운 정위치 번호. 스테이션은 주행이 정위치 허용거리 안이고, 승강이 상위치 또는 하위치 허용거리 안일 때만 번호. 관련: Check_Trav_Lift_Position_No_RackSetting(dev_SRM.c)이 이 함수로 번호를 채움. 수동 REV_PCE도 ‘지금 레벨’을 알려고 부름. 주의: 막힌 칸을 번호에서 빼는 처리는 아직 없음. 점유 FROM/TO로 ‘스테이션 번호’를 내지는 않음.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 462 ~ 467</div><div class='src'><span class='ln'> 462</span> 		{
+<span class='ln'> 463</span> 			*st_no = i + 1;
+<span class='ln'> 464</span> 			break;
+<span class='ln'> 465</span> 		}
+<span class='ln'> 466</span> 	}
+<span class='ln'> 467</span> 	return 1;
+</div><div class='why'><b>설명</b><br>RackSetting_Locate: ‘지금 크레인이 어느 스테이션/베이/레벨 근처인가’ 번호를 냅니다. 베이·레벨은 가장 가까운 정위치 번호. 스테이션은 주행이 정위치 허용거리 안이고, 승강이 상위치 또는 하위치 허용거리 안일 때만 번호. 관련: Check_Trav_Lift_Position_No_RackSetting(dev_SRM.c)이 이 함수로 번호를 채움. 수동 REV_PCE도 ‘지금 레벨’을 알려고 부름. 주의: 막힌 칸을 번호에서 빼는 처리는 아직 없음. 점유 FROM/TO로 ‘스테이션 번호’를 내지는 않음.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 468</div><div class='src'><span class='ln'> 468</span> }
+</div><div class='why'><b>설명</b><br>RackSetting_Locate: ‘지금 크레인이 어느 스테이션/베이/레벨 근처인가’ 번호를 냅니다. 베이·레벨은 가장 가까운 정위치 번호. 스테이션은 주행이 정위치 허용거리 안이고, 승강이 상위치 또는 하위치 허용거리 안일 때만 번호. 관련: Check_Trav_Lift_Position_No_RackSetting(dev_SRM.c)이 이 함수로 번호를 채움. 수동 REV_PCE도 ‘지금 레벨’을 알려고 부름. 주의: 막힌 칸을 번호에서 빼는 처리는 아직 없음. 점유 FROM/TO로 ‘스테이션 번호’를 내지는 않음.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 469</div><div class='src'><span class='ln'> 469</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 470 ~ 475</div><div class='src'><span class='ln'> 470</span> // 수동 이동 후보 하나를 검사해서, 진행 방향에서 가장 가까운 후보를 기억한다 (StepBay / StepLevel 공용)
+<span class='ln'> 471</span> static void Step_Pick(INT08U forward, INT32S cur, INT32S margin, INT32S pos, INT16U id, INT08U kind,
+<span class='ln'> 472</span> 					  INT08U* found, INT32S* best_pos, INT16U* best_id, INT08U* best_kind)
+<span class='ln'> 473</span> {
+<span class='ln'> 474</span> 	if(forward)
+<span class='ln'> 475</span> 	{
+</div><div class='why'><b>설명</b><br>Step_Pick: 수동으로 ‘앞으로/뒤로’ 갈 때, 후보 위치 하나를 보고 지금까지 고른 것보다 더 알맞은지(방향에 맞고 더 가까운지) 갱신합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 476 ~ 481</div><div class='src'><span class='ln'> 476</span> 		if(pos &lt; (cur + margin))
+<span class='ln'> 477</span> 			return;
+<span class='ln'> 478</span> 		if(*found &amp;&amp; (pos &gt;= *best_pos))
+<span class='ln'> 479</span> 			return;
+<span class='ln'> 480</span> 	}
+<span class='ln'> 481</span> 	else
+</div><div class='why'><b>설명</b><br>Step_Pick: 수동으로 ‘앞으로/뒤로’ 갈 때, 후보 위치 하나를 보고 지금까지 고른 것보다 더 알맞은지(방향에 맞고 더 가까운지) 갱신합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 482 ~ 487</div><div class='src'><span class='ln'> 482</span> 	{
+<span class='ln'> 483</span> 		if(pos &gt; (cur - margin))
+<span class='ln'> 484</span> 			return;
+<span class='ln'> 485</span> 		if(*found &amp;&amp; (pos &lt;= *best_pos))
+<span class='ln'> 486</span> 			return;
+<span class='ln'> 487</span> 	}
+</div><div class='why'><b>설명</b><br>Step_Pick: 수동으로 ‘앞으로/뒤로’ 갈 때, 후보 위치 하나를 보고 지금까지 고른 것보다 더 알맞은지(방향에 맞고 더 가까운지) 갱신합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 488 ~ 492</div><div class='src'><span class='ln'> 488</span> 	*found = 1;
+<span class='ln'> 489</span> 	*best_pos = pos;
+<span class='ln'> 490</span> 	*best_id = id;
+<span class='ln'> 491</span> 	*best_kind = kind;
+<span class='ln'> 492</span> }
+</div><div class='why'><b>설명</b><br>Step_Pick: 수동으로 ‘앞으로/뒤로’ 갈 때, 후보 위치 하나를 보고 지금까지 고른 것보다 더 알맞은지(방향에 맞고 더 가까운지) 갱신합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 493</div><div class='src'><span class='ln'> 493</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 494 ~ 499</div><div class='src'><span class='ln'> 494</span> // 수동 주행(베이 이동): 지금 레벨 칸 기준으로 다음/이전에 설 위치를 찾음
+<span class='ln'> 495</span> //   서는 곳 : 막히지 않은 베이, 스테이션 정위치(항상), 수동 주행 시작/끝 위치 (기존 Create_Reference_Position 의 주행 순서와 같음)
+<span class='ln'> 496</span> //             막힌 베이(금지랙 + 스테이션 점유)만 건너뜀.
+<span class='ln'> 497</span> //   시작/끝 위치는 Vexi 에서 설정한 값이고, 두 값이 모두 0이 아닐 때만 서는 곳에 넣는다.
+<span class='ln'> 498</span> //             범위를 벗어난 명령의 알람은 기존 로직(수동 이동 명령 처리부)이 그대로 판단한다. 여기서는 건드리지 않음.
+<span class='ln'> 499</span> //   forward : 1 = 위치가 커지는 방향, 0 = 작아지는 방향
+</div><div class='why'><b>설명</b><br>RackSetting_StepBay: 수동 주행에서 다음에 설 X 위치. 후보=막히지 않은 베이 정위치 + 스테이션 주행 정위치 + (설정돼 있으면) 수동 시작/끝. 관련: Ctr_Trav_Manual_Pos_RackSetting_REV_PCE (dev_SRM.c).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 500 ~ 505</div><div class='src'><span class='ln'> 500</span> //   margin  : 이미 도착한 것으로 보는 거리 (이 거리 안의 위치는 건너뜀)
+<span class='ln'> 501</span> //   level_no: 지금 있는 레벨 번호 (금지랙 검사용)
+<span class='ln'> 502</span> // 반환 : 1 = 찾음, 0 = 없음 (맨 끝이거나 준비 안 됨)
+<span class='ln'> 503</span> //   target_pos  : 이동할 주행 위치(mm)
+<span class='ln'> 504</span> //   target_id   : 베이면 베이 번호, 스테이션이면 St_No, 시작/끝 위치면 0
+<span class='ln'> 505</span> //   target_kind : KIND_BAY / KIND_STATION / KIND_NONE(= 수동 시작/끝 위치)  (필요 없으면 NULL)
+</div><div class='why'><b>설명</b><br>RackSetting_StepBay: 수동 주행에서 다음에 설 X 위치. 후보=막히지 않은 베이 정위치 + 스테이션 주행 정위치 + (설정돼 있으면) 수동 시작/끝. 관련: Ctr_Trav_Manual_Pos_RackSetting_REV_PCE (dev_SRM.c).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 506 ~ 511</div><div class='src'><span class='ln'> 506</span> INT08U RackSetting_StepBay(INT08U side, INT08U forward, INT32S cur_bay_pos, INT32S margin,
+<span class='ln'> 507</span> 						   INT08U level_no, INT32S* target_pos, INT16U* target_id, INT08U* target_kind)
+<span class='ln'> 508</span> {
+<span class='ln'> 509</span> 	INT16U i;
+<span class='ln'> 510</span> 	INT16U n;
+<span class='ln'> 511</span> 	const RS_Node_t* a;
+</div><div class='why'><b>설명</b><br>RackSetting_StepBay: 수동 주행에서 다음에 설 X 위치. 후보=막히지 않은 베이 정위치 + 스테이션 주행 정위치 + (설정돼 있으면) 수동 시작/끝. 관련: Ctr_Trav_Manual_Pos_RackSetting_REV_PCE (dev_SRM.c).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 512 ~ 517</div><div class='src'><span class='ln'> 512</span> 	INT08U found = 0;
+<span class='ln'> 513</span> 	INT32S best_pos = 0;
+<span class='ln'> 514</span> 	INT16U best_id = 0;
+<span class='ln'> 515</span> 	INT08U best_kind = KIND_NONE;
+<span class='ln'> 516</span> 
+<span class='ln'> 517</span> 	if(!Rack.Ready || !RackExt.Ready)
+</div><div class='why'><b>설명</b><br>RackSetting_StepBay: 수동 주행에서 다음에 설 X 위치. 후보=막히지 않은 베이 정위치 + 스테이션 주행 정위치 + (설정돼 있으면) 수동 시작/끝. 관련: Ctr_Trav_Manual_Pos_RackSetting_REV_PCE (dev_SRM.c).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 518 ~ 523</div><div class='src'><span class='ln'> 518</span> 		return 0;
+<span class='ln'> 519</span> 	side &amp;= 1;
+<span class='ln'> 520</span> 	a = Rack.Alignment_Bay[side];
+<span class='ln'> 521</span> 	n = Rack.Alignment_Bay_Point_Count[side];
+<span class='ln'> 522</span> 	for(i=0; i&lt;n; i++)
+<span class='ln'> 523</span> 	{
+</div><div class='why'><b>설명</b><br>RackSetting_StepBay: 수동 주행에서 다음에 설 X 위치. 후보=막히지 않은 베이 정위치 + 스테이션 주행 정위치 + (설정돼 있으면) 수동 시작/끝. 관련: Ctr_Trav_Manual_Pos_RackSetting_REV_PCE (dev_SRM.c).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 524 ~ 529</div><div class='src'><span class='ln'> 524</span> 		if((a[i].KIND != KIND_BAY) &amp;&amp; (a[i].KIND != KIND_STATION))
+<span class='ln'> 525</span> 			continue;
+<span class='ln'> 526</span> 		if((a[i].KIND == KIND_BAY) &amp;&amp; Is_Prohibited(side, a[i].ID, level_no))
+<span class='ln'> 527</span> 			continue;		// 막힌 베이는 건너뜀
+<span class='ln'> 528</span> 		Step_Pick(forward, cur_bay_pos, margin, a[i].POSITION, a[i].ID, a[i].KIND,
+<span class='ln'> 529</span> 				  &amp;found, &amp;best_pos, &amp;best_id, &amp;best_kind);
+</div><div class='why'><b>설명</b><br>RackSetting_StepBay: 수동 주행에서 다음에 설 X 위치. 후보=막히지 않은 베이 정위치 + 스테이션 주행 정위치 + (설정돼 있으면) 수동 시작/끝. 관련: Ctr_Trav_Manual_Pos_RackSetting_REV_PCE (dev_SRM.c).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 530 ~ 535</div><div class='src'><span class='ln'> 530</span> 	}
+<span class='ln'> 531</span> 	if((Rack.Bay_Start != 0) &amp;&amp; (Rack.Bay_End != 0))
+<span class='ln'> 532</span> 	{
+<span class='ln'> 533</span> 		Step_Pick(forward, cur_bay_pos, margin, Rack.Bay_Start, 0, KIND_NONE, &amp;found, &amp;best_pos, &amp;best_id, &amp;best_kind);
+<span class='ln'> 534</span> 		Step_Pick(forward, cur_bay_pos, margin, Rack.Bay_End, 0, KIND_NONE, &amp;found, &amp;best_pos, &amp;best_id, &amp;best_kind);
+<span class='ln'> 535</span> 	}
+</div><div class='why'><b>설명</b><br>RackSetting_StepBay: 수동 주행에서 다음에 설 X 위치. 후보=막히지 않은 베이 정위치 + 스테이션 주행 정위치 + (설정돼 있으면) 수동 시작/끝. 관련: Ctr_Trav_Manual_Pos_RackSetting_REV_PCE (dev_SRM.c).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 536 ~ 541</div><div class='src'><span class='ln'> 536</span> 	if(!found)
+<span class='ln'> 537</span> 		return 0;
+<span class='ln'> 538</span> 	*target_pos = best_pos;
+<span class='ln'> 539</span> 	*target_id = best_id;
+<span class='ln'> 540</span> 	if(target_kind)
+<span class='ln'> 541</span> 		*target_kind = best_kind;
+</div><div class='why'><b>설명</b><br>RackSetting_StepBay: 수동 주행에서 다음에 설 X 위치. 후보=막히지 않은 베이 정위치 + 스테이션 주행 정위치 + (설정돼 있으면) 수동 시작/끝. 관련: Ctr_Trav_Manual_Pos_RackSetting_REV_PCE (dev_SRM.c).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 542 ~ 543</div><div class='src'><span class='ln'> 542</span> 	return 1;
+<span class='ln'> 543</span> }
+</div><div class='why'><b>설명</b><br>RackSetting_StepBay: 수동 주행에서 다음에 설 X 위치. 후보=막히지 않은 베이 정위치 + 스테이션 주행 정위치 + (설정돼 있으면) 수동 시작/끝. 관련: Ctr_Trav_Manual_Pos_RackSetting_REV_PCE (dev_SRM.c).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 544 ~ 549</div><div class='src'><span class='ln'> 544</span> // 수동 승강(레벨 이동): 지금 베이 칸 기준으로 다음/이전에 설 위치를 찾음
+<span class='ln'> 545</span> //   서는 곳 : 막히지 않은 레벨, 스테이션 높이, 수동 승강 시작/끝 위치
+<span class='ln'> 546</span> //             스테이션 높이가 랙 레벨 높이와 같다는 보장이 없으므로 스테이션도 따로 선다.
+<span class='ln'> 547</span> //             (기존 Create_Reference_Position 의 승강 순서에는 스테이션이 없었음 -&gt; 새로 추가된 동작)
+<span class='ln'> 548</span> //             스테이션 높이는 한 곳만: 화물 있음 = 상위치, 화물 없음 = 하위치 (기존 수동 승강 로직과 동일)
+<span class='ln'> 549</span> //   시작/끝 위치는 Vexi 설정값이고, 두 값이 모두 0이 아닐 때만 넣는다. 범위 알람은 기존 로직이 그대로 판단.
+</div><div class='why'><b>설명</b><br>RackSetting_StepLevel: 수동 승강에서 다음에 설 Y 위치. 후보=막히지 않은 레벨(+오프셋) + 스테이션 상 또는 하(화물 유무) + 수동 시작/끝. 관련: Ctr_Lift_Manual_Pos_RackSetting_REV_PCE (dev_SRM.c).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 550 ~ 555</div><div class='src'><span class='ln'> 550</span> //   offset  : 레벨 위치에 더하는 값 (상위치 offset 또는 하위치 offset). target_pos 에 이미 더해서 돌려줌
+<span class='ln'> 551</span> //             (스테이션은 자기 상위치/하위치 offset 을 쓰고, 시작/끝 위치는 offset 없이 설정값 그대로)
+<span class='ln'> 552</span> //   bay_no  : 지금 있는 베이 번호 (금지랙 검사용)
+<span class='ln'> 553</span> //   has_goods : 1 = 화물 있음 (GOX 센서 감지, m_St.Inv_St[INV_FORK_1].Status1.GoodsFlag_Or_MoveHome), 0 = 없음
+<span class='ln'> 554</span> // 반환 : 1 = 찾음, 0 = 없음
+<span class='ln'> 555</span> //   target_level : 레벨이면 레벨 번호, 스테이션이면 St_No, 시작/끝 위치면 0
+</div><div class='why'><b>설명</b><br>RackSetting_StepLevel: 수동 승강에서 다음에 설 Y 위치. 후보=막히지 않은 레벨(+오프셋) + 스테이션 상 또는 하(화물 유무) + 수동 시작/끝. 관련: Ctr_Lift_Manual_Pos_RackSetting_REV_PCE (dev_SRM.c).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 556 ~ 561</div><div class='src'><span class='ln'> 556</span> //   target_kind  : KIND_LEVEL / KIND_STATION / KIND_NONE(= 수동 시작/끝 위치)  (필요 없으면 NULL)
+<span class='ln'> 557</span> INT08U RackSetting_StepLevel(INT08U side, INT08U forward, INT32S cur_level_pos, INT32S offset, INT32S margin,
+<span class='ln'> 558</span> 							 INT16U bay_no, INT08U has_goods,
+<span class='ln'> 559</span> 							 INT32S* target_pos, INT08U* target_level, INT08U* target_kind)
+<span class='ln'> 560</span> {
+<span class='ln'> 561</span> 	INT16U i;
+</div><div class='why'><b>설명</b><br>RackSetting_StepLevel: 수동 승강에서 다음에 설 Y 위치. 후보=막히지 않은 레벨(+오프셋) + 스테이션 상 또는 하(화물 유무) + 수동 시작/끝. 관련: Ctr_Lift_Manual_Pos_RackSetting_REV_PCE (dev_SRM.c).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 562 ~ 567</div><div class='src'><span class='ln'> 562</span> 	INT16U n;
+<span class='ln'> 563</span> 	const RS_Node_t* a;
+<span class='ln'> 564</span> 	INT08U found = 0;
+<span class='ln'> 565</span> 	INT32S best_pos = 0;
+<span class='ln'> 566</span> 	INT16U best_id = 0;
+<span class='ln'> 567</span> 	INT08U best_kind = KIND_NONE;
+</div><div class='why'><b>설명</b><br>RackSetting_StepLevel: 수동 승강에서 다음에 설 Y 위치. 후보=막히지 않은 레벨(+오프셋) + 스테이션 상 또는 하(화물 유무) + 수동 시작/끝. 관련: Ctr_Lift_Manual_Pos_RackSetting_REV_PCE (dev_SRM.c).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 568 ~ 573</div><div class='src'><span class='ln'> 568</span> 
+<span class='ln'> 569</span> 	if(!Rack.Ready || !RackExt.Ready)
+<span class='ln'> 570</span> 		return 0;
+<span class='ln'> 571</span> 	side &amp;= 1;
+<span class='ln'> 572</span> 	a = Rack.Alignment_Level[side];
+<span class='ln'> 573</span> 	n = Rack.Alignment_Level_Point_Count[side];
+</div><div class='why'><b>설명</b><br>RackSetting_StepLevel: 수동 승강에서 다음에 설 Y 위치. 후보=막히지 않은 레벨(+오프셋) + 스테이션 상 또는 하(화물 유무) + 수동 시작/끝. 관련: Ctr_Lift_Manual_Pos_RackSetting_REV_PCE (dev_SRM.c).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 574 ~ 579</div><div class='src'><span class='ln'> 574</span> 	for(i=0; i&lt;n; i++)
+<span class='ln'> 575</span> 	{
+<span class='ln'> 576</span> 		if(a[i].KIND == KIND_STATION)
+<span class='ln'> 577</span> 		{
+<span class='ln'> 578</span> 			// 스테이션 높이: 기존 수동 승강(Ctr_Lift_Manual_Pos_Site_N)과 같이
+<span class='ln'> 579</span> 			//   화물이 있으면 상위치(LiftPos + LevelUpOffset)에만, 화물이 없으면 하위치(LiftPos + LevelDnOffset)에만 선다.
+</div><div class='why'><b>설명</b><br>RackSetting_StepLevel: 수동 승강에서 다음에 설 Y 위치. 후보=막히지 않은 레벨(+오프셋) + 스테이션 상 또는 하(화물 유무) + 수동 시작/끝. 관련: Ctr_Lift_Manual_Pos_RackSetting_REV_PCE (dev_SRM.c).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 580 ~ 585</div><div class='src'><span class='ln'> 580</span> 			if((a[i].ID == 0) || (a[i].ID &gt; Rack.Station_Count))
+<span class='ln'> 581</span> 				continue;
+<span class='ln'> 582</span> 			Step_Pick(forward, cur_level_pos, margin,
+<span class='ln'> 583</span> 					  Rack.st[a[i].ID - 1].InPosition.LiftPos +
+<span class='ln'> 584</span> 					  (has_goods ? (INT32S)Rack.st[a[i].ID - 1].LevelUpOffset : (INT32S)Rack.st[a[i].ID - 1].LevelDnOffset),
+<span class='ln'> 585</span> 					  a[i].ID, KIND_STATION, &amp;found, &amp;best_pos, &amp;best_id, &amp;best_kind);
+</div><div class='why'><b>설명</b><br>RackSetting_StepLevel: 수동 승강에서 다음에 설 Y 위치. 후보=막히지 않은 레벨(+오프셋) + 스테이션 상 또는 하(화물 유무) + 수동 시작/끝. 관련: Ctr_Lift_Manual_Pos_RackSetting_REV_PCE (dev_SRM.c).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 586 ~ 591</div><div class='src'><span class='ln'> 586</span> 			continue;
+<span class='ln'> 587</span> 		}
+<span class='ln'> 588</span> 		if(a[i].KIND != KIND_LEVEL)
+<span class='ln'> 589</span> 			continue;
+<span class='ln'> 590</span> 		if(Is_Prohibited(side, bay_no, (INT08U)a[i].ID))
+<span class='ln'> 591</span> 			continue;		// 막힌 레벨은 건너뜀
+</div><div class='why'><b>설명</b><br>RackSetting_StepLevel: 수동 승강에서 다음에 설 Y 위치. 후보=막히지 않은 레벨(+오프셋) + 스테이션 상 또는 하(화물 유무) + 수동 시작/끝. 관련: Ctr_Lift_Manual_Pos_RackSetting_REV_PCE (dev_SRM.c).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 592 ~ 597</div><div class='src'><span class='ln'> 592</span> 		Step_Pick(forward, cur_level_pos, margin, a[i].POSITION + offset, a[i].ID, KIND_LEVEL,
+<span class='ln'> 593</span> 				  &amp;found, &amp;best_pos, &amp;best_id, &amp;best_kind);
+<span class='ln'> 594</span> 	}
+<span class='ln'> 595</span> 	if((Rack.Level_Start != 0) &amp;&amp; (Rack.Level_End != 0))
+<span class='ln'> 596</span> 	{
+<span class='ln'> 597</span> 		Step_Pick(forward, cur_level_pos, margin, Rack.Level_Start, 0, KIND_NONE, &amp;found, &amp;best_pos, &amp;best_id, &amp;best_kind);
+</div><div class='why'><b>설명</b><br>RackSetting_StepLevel: 수동 승강에서 다음에 설 Y 위치. 후보=막히지 않은 레벨(+오프셋) + 스테이션 상 또는 하(화물 유무) + 수동 시작/끝. 관련: Ctr_Lift_Manual_Pos_RackSetting_REV_PCE (dev_SRM.c).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 598 ~ 603</div><div class='src'><span class='ln'> 598</span> 		Step_Pick(forward, cur_level_pos, margin, Rack.Level_End, 0, KIND_NONE, &amp;found, &amp;best_pos, &amp;best_id, &amp;best_kind);
+<span class='ln'> 599</span> 	}
+<span class='ln'> 600</span> 	if(!found)
+<span class='ln'> 601</span> 		return 0;
+<span class='ln'> 602</span> 	*target_pos = best_pos;
+<span class='ln'> 603</span> 	*target_level = (INT08U)best_id;
+</div><div class='why'><b>설명</b><br>RackSetting_StepLevel: 수동 승강에서 다음에 설 Y 위치. 후보=막히지 않은 레벨(+오프셋) + 스테이션 상 또는 하(화물 유무) + 수동 시작/끝. 관련: Ctr_Lift_Manual_Pos_RackSetting_REV_PCE (dev_SRM.c).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 604 ~ 607</div><div class='src'><span class='ln'> 604</span> 	if(target_kind)
+<span class='ln'> 605</span> 		*target_kind = best_kind;
+<span class='ln'> 606</span> 	return 1;
+<span class='ln'> 607</span> }
+</div><div class='why'><b>설명</b><br>RackSetting_StepLevel: 수동 승강에서 다음에 설 Y 위치. 후보=막히지 않은 레벨(+오프셋) + 스테이션 상 또는 하(화물 유무) + 수동 시작/끝. 관련: Ctr_Lift_Manual_Pos_RackSetting_REV_PCE (dev_SRM.c).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 608 ~ 609</div><div class='src'><span class='ln'> 608</span> 
+<span class='ln'> 609</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='sec-banner'>6. 스테이션 점유(시작~끝) 입력 · 저장 · 칸 막기</div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 610 ~ 615</div><div class='src'><span class='ln'> 610</span> ///---------------------------------------------
+<span class='ln'> 611</span> /// 스테이션 점유 범위(가로/높이) 설정 + 금지칸 판정  (파일 맨 아래 추가분)
+<span class='ln'> 612</span> ///---------------------------------------------
+<span class='ln'> 613</span> //
+<span class='ln'> 614</span> // 목적 : 랙장 안에 있는 스테이션이 베이/레벨 몇 칸을 차지하는지 Vexi 에는 값이 없으므로,
+<span class='ln'> 615</span> //        Vexi 디버그 화면의 입력칸으로 스테이션의 주행/승강 시작 위치와 끝 위치(mm)를 받아 저장하고
+</div><div class='why'><b>설명</b><br>여기서부터 ‘스테이션이 랙 칸을 얼마나 잡아먹는지’를 사람이 DEBUG 창에 시작~끝(mm)으로 넣고, 플래시에 저장하고, 그 칸을 금지처럼 다루는 큰 덩어리입니다. 통신 규약은 안 바꾸고, 원래 있던 입력칸(4~7번)만 빌려 씁니다. 연결: com_tml.c의 rxFuncControlReq → RackSetting_FuncCtrl. 금지: Check_Prohibit_Rack 끝에서 IsStationCellRow. 주문 검사 생략 조건에 HasStationBlock.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 616 ~ 621</div><div class='src'><span class='ln'> 616</span> //        그 범위 안에 들어오는 베이/레벨 칸을 금지칸처럼 건너뛰게 한다. (프로토콜 변경 없음)
+<span class='ln'> 617</span> //        저장하는 값은 정위치 대비 거리가 아니라 입력한 위치 값 그대로(절대값)다.
+<span class='ln'> 618</span> //        좌/우 구분은 Vexi 스테이션 설정의 포크 부호(ForkDepth)를 쓴다.  + = 우측, - = 좌측
+<span class='ln'> 619</span> //
+<span class='ln'> 620</span> // [사용방법]  Vexi &gt; D.Debug &gt; Developer 화면 오른쪽 아래 1~10 입력칸 + [제어] 버튼 (칸마다 따로 [제어])
+<span class='ln'> 621</span> //   전제 : 장비가 Setup 모드 (Force 모드는 안 됨)
+</div><div class='why'><b>설명</b><br>여기서부터 ‘스테이션이 랙 칸을 얼마나 잡아먹는지’를 사람이 DEBUG 창에 시작~끝(mm)으로 넣고, 플래시에 저장하고, 그 칸을 금지처럼 다루는 큰 덩어리입니다. 통신 규약은 안 바꾸고, 원래 있던 입력칸(4~7번)만 빌려 씁니다. 연결: com_tml.c의 rxFuncControlReq → RackSetting_FuncCtrl. 금지: Check_Prohibit_Rack 끝에서 IsStationCellRow. 주문 검사 생략 조건에 HasStationBlock.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 622 ~ 627</div><div class='src'><span class='ln'> 622</span> //   4번 칸은 원래 모드 비밀번호 칸 (9300 = 위치제어 모드, 0 = 해제). 여기에 편집 시작 코드를 추가했다.
+<span class='ln'> 623</span> //   1) 4번 칸에 (1000 + 스테이션번호) 입력 후 [제어]          예) 3번 스테이션 = 1003  (편집 시작, 위치제어 모드는 꺼짐)
+<span class='ln'> 624</span> //   2) 5번 칸 = 0 : 주행 값 저장,  1 : 승강 값 저장            입력 후 [제어]   (2 : 이 스테이션 점유 삭제)
+<span class='ln'> 625</span> //   3) 6번 칸 = 시작 위치(mm)                                  입력 후 [제어]
+<span class='ln'> 626</span> //   4) 7번 칸 = 끝 위치(mm)                                    입력 후 [제어]  -&gt; 이 순간 검사 후 바로 플래시 저장
+<span class='ln'> 627</span> //      (시작/끝 순서는 상관없음. 시작이 더 크면 자동으로 바꿔서 계산)
+</div><div class='why'><b>설명</b><br>여기서부터 ‘스테이션이 랙 칸을 얼마나 잡아먹는지’를 사람이 DEBUG 창에 시작~끝(mm)으로 넣고, 플래시에 저장하고, 그 칸을 금지처럼 다루는 큰 덩어리입니다. 통신 규약은 안 바꾸고, 원래 있던 입력칸(4~7번)만 빌려 씁니다. 연결: com_tml.c의 rxFuncControlReq → RackSetting_FuncCtrl. 금지: Check_Prohibit_Rack 끝에서 IsStationCellRow. 주문 검사 생략 조건에 HasStationBlock.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 628 ~ 633</div><div class='src'><span class='ln'> 628</span> //   5) 같은 스테이션의 다른 축은 2)~4) 를 반복.  다른 스테이션은 4번 칸에 새 번호.
+<span class='ln'> 629</span> //   6) 4번 칸에 0 또는 9300 등 다른 값 입력 후 [제어]  -&gt; 편집 종료 (그 값은 원래대로 처리됨. 9300 = 위치제어 모드)
+<span class='ln'> 630</span> //   - 7번 칸 입력 때 아래 중 하나라도 해당하면 이번 입력은 무시하고 로그에 ALARM 을 남긴다 (저장 안 함).
+<span class='ln'> 631</span> //        축(5번 칸) 미기입/무효, 시작(6번 칸) 미기입/무효, 끝(7번 칸) 무효, 시작 = 끝
+<span class='ln'> 632</span> //        무효한 값 = 1 ~ SDIM_POS_MAX_MM 범위 밖.  (0 = 미기입 취급)
+<span class='ln'> 633</span> //   - 한 번 입력(7번 칸)이 끝나면 축/시작 값은 지워진다 -&gt; 다음 입력 때 5번, 6번 칸부터 다시 입력.
+</div><div class='why'><b>설명</b><br>여기서부터 ‘스테이션이 랙 칸을 얼마나 잡아먹는지’를 사람이 DEBUG 창에 시작~끝(mm)으로 넣고, 플래시에 저장하고, 그 칸을 금지처럼 다루는 큰 덩어리입니다. 통신 규약은 안 바꾸고, 원래 있던 입력칸(4~7번)만 빌려 씁니다. 연결: com_tml.c의 rxFuncControlReq → RackSetting_FuncCtrl. 금지: Check_Prohibit_Rack 끝에서 IsStationCellRow. 주문 검사 생략 조건에 HasStationBlock.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 634 ~ 639</div><div class='src'><span class='ln'> 634</span> //   - 주행/승강 두 축 모두 저장돼야 점유로 인정한다 (한 축만 저장하면 점유 없음 + 경고 로그).
+<span class='ln'> 635</span> //   - 5, 6, 7번 칸은 원래 다른 명령(5번 = 브레이크 등)이 있는 칸이라 "편집 중에만" 이 모듈이 가져간다.
+<span class='ln'> 636</span> //   - 10분 동안 입력이 없거나 Setup 모드가 끝나면 자동 종료.
+<span class='ln'> 637</span> //
+<span class='ln'> 638</span> // [판정 기준]
+<span class='ln'> 639</span> //   주행 점유 구간 = 저장한 주행 시작 ~ 주행 끝  (작은 값 ~ 큰 값)
+</div><div class='why'><b>설명</b><br>여기서부터 ‘스테이션이 랙 칸을 얼마나 잡아먹는지’를 사람이 DEBUG 창에 시작~끝(mm)으로 넣고, 플래시에 저장하고, 그 칸을 금지처럼 다루는 큰 덩어리입니다. 통신 규약은 안 바꾸고, 원래 있던 입력칸(4~7번)만 빌려 씁니다. 연결: com_tml.c의 rxFuncControlReq → RackSetting_FuncCtrl. 금지: Check_Prohibit_Rack 끝에서 IsStationCellRow. 주문 검사 생략 조건에 HasStationBlock.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 640 ~ 645</div><div class='src'><span class='ln'> 640</span> //   승강 점유 구간 = 저장한 승강 시작 ~ 승강 끝  (작은 값 ~ 큰 값)
+<span class='ln'> 641</span> //   베이/레벨 공통 : 칸 경계 = 이웃한 두 칸 Vexi 위치의 한가운데 (좌/우 따로). 공백/겹침 없음.
+<span class='ln'> 642</span> //                   맨 앞 칸 바깥 끝 = 위치 - (다음 칸까지 거리)/2, 맨 뒤 칸 바깥 끝 = 위치 + (앞 칸까지 거리)/2.
+<span class='ln'> 643</span> //                   칸 범위가 스테이션 구간과 겹치면 침범, 딱 닿기만 하면 침범 아님(경고 로그).
+<span class='ln'> 644</span> //   베이와 레벨이 모두 침범인 칸 = 스테이션이 차지한 칸 = 건너뜀
+<span class='ln'> 645</span> //
+</div><div class='why'><b>설명</b><br>여기서부터 ‘스테이션이 랙 칸을 얼마나 잡아먹는지’를 사람이 DEBUG 창에 시작~끝(mm)으로 넣고, 플래시에 저장하고, 그 칸을 금지처럼 다루는 큰 덩어리입니다. 통신 규약은 안 바꾸고, 원래 있던 입력칸(4~7번)만 빌려 씁니다. 연결: com_tml.c의 rxFuncControlReq → RackSetting_FuncCtrl. 금지: Check_Prohibit_Rack 끝에서 IsStationCellRow. 주문 검사 생략 조건에 HasStationBlock.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 646 ~ 651</div><div class='src'><span class='ln'> 646</span> // [연결 위치]  (헤더 파일이 없어서 공개 함수 선언은 dev_SRM.h 에 있다)
+<span class='ln'> 647</span> //   (1) com_tml.c  rxFuncControlReq() : switch 앞에서 RackSetting_FuncCtrl() 호출.
+<span class='ln'> 648</span> //       처리했으면 pCtrl-&gt;Index 를 0 으로 바꿔 기존 switch(시뮬레이션/실기 둘 다)에 걸리지 않게 한다.
+<span class='ln'> 649</span> //   (2) RackSetting_InitFull() 호출 : main.c Load_ExtFlash_Setting() 끝(부팅),
+<span class='ln'> 650</span> //       com_tml.c 의 랙설정/셀설정/스테이션설정/금지랙 수신 처리 끝, 랙환경 초기화(Clear) 처리 끝.
+<span class='ln'> 651</span> //   (3) dev_SRM.c  Check_Prohibit_Rack() 끝에서 RackSetting_IsStationCellRow() 호출 (스테이션 점유 칸 = 금지칸).
+</div><div class='why'><b>설명</b><br>여기서부터 ‘스테이션이 랙 칸을 얼마나 잡아먹는지’를 사람이 DEBUG 창에 시작~끝(mm)으로 넣고, 플래시에 저장하고, 그 칸을 금지처럼 다루는 큰 덩어리입니다. 통신 규약은 안 바꾸고, 원래 있던 입력칸(4~7번)만 빌려 씁니다. 연결: com_tml.c의 rxFuncControlReq → RackSetting_FuncCtrl. 금지: Check_Prohibit_Rack 끝에서 IsStationCellRow. 주문 검사 생략 조건에 HasStationBlock.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 652 ~ 657</div><div class='src'><span class='ln'> 652</span> //       Check_Order_Prohibit_Rack / _1 / Check_Task_Prohibit_Rack 의 "금지랙 0개면 검사 생략" 조기 반환은
+<span class='ln'> 653</span> //       RackSetting_HasStationBlock() 가 0 일 때만 적용되게 바꿨다.
+<span class='ln'> 654</span> //   점유 값을 하나도 입력하지 않으면(저장 안 함) 위 3곳 모두 기존과 같은 결과가 나온다.
+<span class='ln'> 655</span> //
+<span class='ln'> 656</span> // [저장 위치]  외부 플래시 ExtFlashSEnv1(4KB) 의 Reserved[1024] 앞부분 806바이트 사용.
+<span class='ln'> 657</span> //   "SDm3"(4) + 스테이션 50개 x 16바이트 + CRC(2).  CRC = 저장된 값이 깨졌는지 확인하는 검사값
+</div><div class='why'><b>설명</b><br>여기서부터 ‘스테이션이 랙 칸을 얼마나 잡아먹는지’를 사람이 DEBUG 창에 시작~끝(mm)으로 넣고, 플래시에 저장하고, 그 칸을 금지처럼 다루는 큰 덩어리입니다. 통신 규약은 안 바꾸고, 원래 있던 입력칸(4~7번)만 빌려 씁니다. 연결: com_tml.c의 rxFuncControlReq → RackSetting_FuncCtrl. 금지: Check_Prohibit_Rack 끝에서 IsStationCellRow. 주문 검사 생략 조건에 HasStationBlock.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 658</div><div class='src'><span class='ln'> 658</span> //   (기존 Station/Prohibit 과 같은 crcInitStrCalc 사용). 기존 저장 함수는 4KB 전체를 읽고 다시 쓰므로 안 지워진다.
+</div><div class='why'><b>설명</b><br>여기서부터 ‘스테이션이 랙 칸을 얼마나 잡아먹는지’를 사람이 DEBUG 창에 시작~끝(mm)으로 넣고, 플래시에 저장하고, 그 칸을 금지처럼 다루는 큰 덩어리입니다. 통신 규약은 안 바꾸고, 원래 있던 입력칸(4~7번)만 빌려 씁니다. 연결: com_tml.c의 rxFuncControlReq → RackSetting_FuncCtrl. 금지: Check_Prohibit_Rack 끝에서 IsStationCellRow. 주문 검사 생략 조건에 HasStationBlock.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 659</div><div class='src'><span class='ln'> 659</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 660 ~ 665</div><div class='src'><span class='ln'> 660</span> #define SDIM_INIT_CODE			("SDm3")		// 이 블록이 저장된 적 있는지 표시하는 4글자 (이전 방식의 "SDim"/"SDm2" 블록은 무시됨)
+<span class='ln'> 661</span> #define SDIM_CODE_SELECT		(1000)			// 4번 칸: 1001~1050 = 스테이션 1~50 편집 시작 (다른 값 = 편집 종료)
+<span class='ln'> 662</span> #define SDIM_AXIS_TRAV			(0)				// 5번 칸: 0 = 주행 값 저장
+<span class='ln'> 663</span> #define SDIM_AXIS_LIFT			(1)				// 5번 칸: 1 = 승강 값 저장
+<span class='ln'> 664</span> #define SDIM_AXIS_CLEAR			(2)				// 5번 칸: 2 = 이 스테이션 점유 삭제
+<span class='ln'> 665</span> #define SDIM_AXIS_NONE			(0xFF)			// 5번 칸 미기입 상태
+</div><div class='why'><b>설명</b><br>점유 저장 블록의 이름표·입력 코드·축 번호·허용 mm·자동 종료 시간(10분) 상수입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 666 ~ 667</div><div class='src'><span class='ln'> 666</span> #define SDIM_POS_MAX_MM			(300000)		// 위치 입력 허용 최대값 (1 ~ 이 값, 0 은 미기입 취급)
+<span class='ln'> 667</span> #define SDIM_TIMEOUT_MS			(600 * 1000)	// 입력 없으면 자동 종료 (10분, 기존 9300 모드와 동일)
+</div><div class='why'><b>설명</b><br>점유 저장 블록의 이름표·입력 코드·축 번호·허용 mm·자동 종료 시간(10분) 상수입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 668 ~ 673</div><div class='src'><span class='ln'> 668</span> typedef struct __attribute__((__packed__))
+<span class='ln'> 669</span> {
+<span class='ln'> 670</span> 	INT32S TravStart;	// 주행 시작 위치(mm, 입력값 그대로)
+<span class='ln'> 671</span> 	INT32S TravEnd;		// 주행 끝 위치(mm)
+<span class='ln'> 672</span> 	INT32S LiftStart;	// 승강 시작 위치(mm)
+<span class='ln'> 673</span> 	INT32S LiftEnd;		// 승강 끝 위치(mm)
+</div><div class='why'><b>설명</b><br>플래시에 저장하는 한 스테이션 분량(시작/끝 주행·승강)과, 전체 블록(이름표+50개+검사값) 모양입니다. 크기가 Reserved를 넘으면 컴파일이 깨지게 검사합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 674 ~ 679</div><div class='src'><span class='ln'> 674</span> } StDim_t;				// 16 bytes
+<span class='ln'> 675</span> 
+<span class='ln'> 676</span> typedef struct __attribute__((__packed__))
+<span class='ln'> 677</span> {
+<span class='ln'> 678</span> 	INT08U InitCode[4];
+<span class='ln'> 679</span> 	StDim_t Dim[MAX_STATION_COUNT];
+</div><div class='why'><b>설명</b><br>플래시에 저장하는 한 스테이션 분량(시작/끝 주행·승강)과, 전체 블록(이름표+50개+검사값) 모양입니다. 크기가 Reserved를 넘으면 컴파일이 깨지게 검사합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 680 ~ 681</div><div class='src'><span class='ln'> 680</span> 	INT16U DataCRC;		// (CRC 는 STM32 HAL 매크로 이름이라 사용 불가)
+<span class='ln'> 681</span> } StDimBlock_t;			// 4 + 800 + 2 = 806 bytes
+</div><div class='why'><b>설명</b><br>플래시에 저장하는 한 스테이션 분량(시작/끝 주행·승강)과, 전체 블록(이름표+50개+검사값) 모양입니다. 크기가 Reserved를 넘으면 컴파일이 깨지게 검사합니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 682 ~ 685</div><div class='src'><span class='ln'> 682</span> 
+<span class='ln'> 683</span> // 플래시 Reserved[1024] 안에 들어가는지 컴파일 때 검사 (넘으면 배열 크기가 -1 이라 에러)
+<span class='ln'> 684</span> typedef char StDimBlockSizeCheck[(sizeof(StDimBlock_t) &lt;= sizeof(((ExtFlashSEnv1*)0)-&gt;Reserved)) ? 1 : -1];
+<span class='ln'> 685</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 686 ~ 691</div><div class='src'><span class='ln'> 686</span> typedef struct
+<span class='ln'> 687</span> {
+<span class='ln'> 688</span> 	INT08U Valid;				// 1 = 점유 범위 사용
+<span class='ln'> 689</span> 	INT08U Side;				// LEFT / RIGHT
+<span class='ln'> 690</span> 	INT32S TravStart, TravEnd;	// 주행 점유 구간(mm)
+<span class='ln'> 691</span> 	INT32S LiftStart, LiftEnd;	// 승강 점유 구간(mm)
+</div><div class='why'><b>설명</b><br>적용 중 값(Sdim), 편집 중 값(SdimEdit), 계산된 점유 구간(SdimRange), 지금 몇 번 스테이션을 편집 중인지, 타이머, 축/시작 임시값입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 692 ~ 697</div><div class='src'><span class='ln'> 692</span> } SdimRange_t;
+<span class='ln'> 693</span> 
+<span class='ln'> 694</span> static StDim_t Sdim[MAX_STATION_COUNT];				// 적용 중인 값 (저장된 값)
+<span class='ln'> 695</span> static StDim_t SdimEdit[MAX_STATION_COUNT];			// 편집 중인 값 (저장 전까지 적용 안 됨)
+<span class='ln'> 696</span> static SdimRange_t SdimRange[MAX_STATION_COUNT];	// Sdim + Vexi 스테이션 좌표로 계산한 점유 구간
+<span class='ln'> 697</span> static INT08U Sdim_Mode;							// 0 = 편집 안 함, 1~50 = 편집 중인 스테이션 번호
+</div><div class='why'><b>설명</b><br>적용 중 값(Sdim), 편집 중 값(SdimEdit), 계산된 점유 구간(SdimRange), 지금 몇 번 스테이션을 편집 중인지, 타이머, 축/시작 임시값입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 698 ~ 701</div><div class='src'><span class='ln'> 698</span> static INT32U Sdim_Timer;							// 마지막 입력 시각 (자동 종료용)
+<span class='ln'> 699</span> static INT08U Sdim_Axis = SDIM_AXIS_NONE;			// 5번 칸으로 받은 축 (미기입 = SDIM_AXIS_NONE)
+<span class='ln'> 700</span> static INT32S Sdim_Start;							// 6번 칸으로 받은 시작 위치 (유효할 때만 Sdim_StartSet = 1)
+<span class='ln'> 701</span> static INT08U Sdim_StartSet;
+</div><div class='why'><b>설명</b><br>적용 중 값(Sdim), 편집 중 값(SdimEdit), 계산된 점유 구간(SdimRange), 지금 몇 번 스테이션을 편집 중인지, 타이머, 축/시작 임시값입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 702</div><div class='src'><span class='ln'> 702</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 703 ~ 707</div><div class='src'><span class='ln'> 703</span> // 입력 가능한 상태인지 (Setup 모드이고 Force 가 아닐 때만)
+<span class='ln'> 704</span> static INT08U Sdim_Gate(void)
+<span class='ln'> 705</span> {
+<span class='ln'> 706</span> 	return ((m_St.SRM_Mode.Bit.Setup == 1) &amp;&amp; (m_St.SRM_Mode.Bit.Force == 0)) ? 1 : 0;
+<span class='ln'> 707</span> }
+</div><div class='why'><b>설명</b><br>Setup 모드이고 Force가 아닐 때만 편집을 받습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 708</div><div class='src'><span class='ln'> 708</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 709 ~ 714</div><div class='src'><span class='ln'> 709</span> // 칸(베이 또는 레벨)과 스테이션 구간(st_lo ~ st_hi)의 관계
+<span class='ln'> 710</span> //   칸 범위 = 이웃한 두 칸 위치의 한가운데가 경계 (예: 1000 / 2100 / 3100 -&gt; 경계 1550, 2600). 공백도 겹침도 없다.
+<span class='ln'> 711</span> //     맨 앞 칸의 바깥쪽 끝 = 위치 - (다음 칸까지 거리)/2, 맨 뒤 칸의 바깥쪽 끝 = 위치 + (앞 칸까지 거리)/2  (좌/우 따로)
+<span class='ln'> 712</span> //   반환 : 0 = 안 겹침, 1 = 겹침(침범), 2 = 딱 닿기만 함 (침범 아님, 경고 대상)
+<span class='ln'> 713</span> //   소수(.5)가 안 생기게 모든 값을 2배로 놓고 비교한다.
+<span class='ln'> 714</span> //   칸이 1개뿐이거나 간격이 0이라 못 구하면 칸 위치(점)가 구간 안에 있을 때만 겹침으로 본다 (예전 방식).
+</div><div class='why'><b>설명</b><br>Cell_Relation: 한 베이(또는 레벨) 칸의 ‘영역’과 스테이션 구간이 겹치는지 / 딱 닿기만 하는지 / 아무 관계 없는지. 칸 경계=이웃 정위치의 한가운데. 겹치면 침범(1), 닿기만 하면 경고용(2).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 715 ~ 720</div><div class='src'><span class='ln'> 715</span> //   pos : 그 쪽(좌/우)의 칸 위치 배열(0-based), count : 칸 수, idx : 볼 칸(0-based)
+<span class='ln'> 716</span> static INT08U Cell_Relation(const INT32S* pos, INT16U count, INT16U idx, INT32S st_lo, INT32S st_hi)
+<span class='ln'> 717</span> {
+<span class='ln'> 718</span> 	INT32S pos2, cell_lo2, cell_hi2, st_lo2, st_hi2, tmp;
+<span class='ln'> 719</span> 
+<span class='ln'> 720</span> 	if(idx &gt;= count)
+</div><div class='why'><b>설명</b><br>Cell_Relation: 한 베이(또는 레벨) 칸의 ‘영역’과 스테이션 구간이 겹치는지 / 딱 닿기만 하는지 / 아무 관계 없는지. 칸 경계=이웃 정위치의 한가운데. 겹치면 침범(1), 닿기만 하면 경고용(2).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 721 ~ 726</div><div class='src'><span class='ln'> 721</span> 		return 0;
+<span class='ln'> 722</span> 
+<span class='ln'> 723</span> 	pos2 = 2 * pos[idx];
+<span class='ln'> 724</span> 	cell_lo2 = pos2;
+<span class='ln'> 725</span> 	cell_hi2 = pos2;
+<span class='ln'> 726</span> 	if(count &gt;= 2)
+</div><div class='why'><b>설명</b><br>Cell_Relation: 한 베이(또는 레벨) 칸의 ‘영역’과 스테이션 구간이 겹치는지 / 딱 닿기만 하는지 / 아무 관계 없는지. 칸 경계=이웃 정위치의 한가운데. 겹치면 침범(1), 닿기만 하면 경고용(2).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 727 ~ 732</div><div class='src'><span class='ln'> 727</span> 	{
+<span class='ln'> 728</span> 		// 칸 경계 = 이웃한 두 칸 위치의 한가운데 (2배 좌표라 합이 곧 경계).
+<span class='ln'> 729</span> 		// 맨 앞 칸의 바깥쪽 끝 = 위치 - (다음 칸까지 거리)/2, 맨 뒤 칸의 바깥쪽 끝 = 위치 + (앞 칸까지 거리)/2
+<span class='ln'> 730</span> 		cell_lo2 = (idx &gt; 0) ? (pos[idx - 1] + pos[idx]) : (3 * pos[idx] - pos[idx + 1]);
+<span class='ln'> 731</span> 		cell_hi2 = ((idx + 1) &lt; count) ? (pos[idx] + pos[idx + 1]) : (3 * pos[idx] - pos[idx - 1]);
+<span class='ln'> 732</span> 		if(cell_lo2 &gt; cell_hi2)
+</div><div class='why'><b>설명</b><br>Cell_Relation: 한 베이(또는 레벨) 칸의 ‘영역’과 스테이션 구간이 겹치는지 / 딱 닿기만 하는지 / 아무 관계 없는지. 칸 경계=이웃 정위치의 한가운데. 겹치면 침범(1), 닿기만 하면 경고용(2).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 733 ~ 738</div><div class='src'><span class='ln'> 733</span> 		{
+<span class='ln'> 734</span> 			tmp = cell_lo2;
+<span class='ln'> 735</span> 			cell_lo2 = cell_hi2;
+<span class='ln'> 736</span> 			cell_hi2 = tmp;
+<span class='ln'> 737</span> 		}
+<span class='ln'> 738</span> 	}
+</div><div class='why'><b>설명</b><br>Cell_Relation: 한 베이(또는 레벨) 칸의 ‘영역’과 스테이션 구간이 겹치는지 / 딱 닿기만 하는지 / 아무 관계 없는지. 칸 경계=이웃 정위치의 한가운데. 겹치면 침범(1), 닿기만 하면 경고용(2).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 739 ~ 744</div><div class='src'><span class='ln'> 739</span> 	st_lo2 = 2 * st_lo;
+<span class='ln'> 740</span> 	st_hi2 = 2 * st_hi;
+<span class='ln'> 741</span> 
+<span class='ln'> 742</span> 	if(cell_lo2 == cell_hi2)
+<span class='ln'> 743</span> 		return ((pos2 &gt;= st_lo2) &amp;&amp; (pos2 &lt;= st_hi2)) ? 1 : 0;
+<span class='ln'> 744</span> 
+</div><div class='why'><b>설명</b><br>Cell_Relation: 한 베이(또는 레벨) 칸의 ‘영역’과 스테이션 구간이 겹치는지 / 딱 닿기만 하는지 / 아무 관계 없는지. 칸 경계=이웃 정위치의 한가운데. 겹치면 침범(1), 닿기만 하면 경고용(2).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 745 ~ 750</div><div class='src'><span class='ln'> 745</span> 	if((st_lo2 &lt; cell_hi2) &amp;&amp; (st_hi2 &gt; cell_lo2))
+<span class='ln'> 746</span> 		return 1;
+<span class='ln'> 747</span> 	if((st_lo2 &lt;= cell_hi2) &amp;&amp; (st_hi2 &gt;= cell_lo2))
+<span class='ln'> 748</span> 		return 2;
+<span class='ln'> 749</span> 	return 0;
+<span class='ln'> 750</span> }
+</div><div class='why'><b>설명</b><br>Cell_Relation: 한 베이(또는 레벨) 칸의 ‘영역’과 스테이션 구간이 겹치는지 / 딱 닿기만 하는지 / 아무 관계 없는지. 칸 경계=이웃 정위치의 한가운데. 겹치면 침범(1), 닿기만 하면 경고용(2).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 751</div><div class='src'><span class='ln'> 751</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 752 ~ 757</div><div class='src'><span class='ln'> 752</span> // 베이 번호(1-based)용
+<span class='ln'> 753</span> static INT08U Bay_Cell_Relation(INT08U side, INT16U bay, INT32S st_lo, INT32S st_hi)
+<span class='ln'> 754</span> {
+<span class='ln'> 755</span> 	if((bay == 0) || (bay &gt; Rack.Bay_Count))
+<span class='ln'> 756</span> 		return 0;
+<span class='ln'> 757</span> 	return Cell_Relation(Rack.Bay_Position[side &amp; 1], Rack.Bay_Count, bay - 1, st_lo, st_hi);
+</div><div class='why'><b>설명</b><br>베이 번호·레벨 번호로 Cell_Relation을 부르는 얇은 포장입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 758 ~ 763</div><div class='src'><span class='ln'> 758</span> }
+<span class='ln'> 759</span> 
+<span class='ln'> 760</span> // 레벨 번호(1-based)용
+<span class='ln'> 761</span> static INT08U Level_Cell_Relation(INT08U side, INT16U level, INT32S st_lo, INT32S st_hi)
+<span class='ln'> 762</span> {
+<span class='ln'> 763</span> 	if((level == 0) || (level &gt; Rack.Level_Count))
+</div><div class='why'><b>설명</b><br>베이 번호·레벨 번호로 Cell_Relation을 부르는 얇은 포장입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 764 ~ 766</div><div class='src'><span class='ln'> 764</span> 		return 0;
+<span class='ln'> 765</span> 	return Cell_Relation(Rack.Level_Position[side &amp; 1], Rack.Level_Count, level - 1, st_lo, st_hi);
+<span class='ln'> 766</span> }
+</div><div class='why'><b>설명</b><br>베이 번호·레벨 번호로 Cell_Relation을 부르는 얇은 포장입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 767</div><div class='src'><span class='ln'> 767</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 768 ~ 773</div><div class='src'><span class='ln'> 768</span> // Sdim + Vexi 스테이션 좌표 -&gt; 점유 구간 계산 (RackSetting_Init 이후, 저장 후에 호출)
+<span class='ln'> 769</span> static void Sdim_BuildRange(void)
+<span class='ln'> 770</span> {
+<span class='ln'> 771</span> 	INT08U i;
+<span class='ln'> 772</span> 	INT16U j;
+<span class='ln'> 773</span> 
+</div><div class='why'><b>설명</b><br>Sdim_BuildRange: 저장된 시작/끝으로 점유 구간을 만들고, 두 축이 다 있어야만 유효. 한 축만 있으면 경고만 하고 점유 없음. 경계에 딱 닿는 칸이 있으면 로그로 알려 줍니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 774 ~ 779</div><div class='src'><span class='ln'> 774</span> 	memset(SdimRange, 0, sizeof(SdimRange));
+<span class='ln'> 775</span> 	if(!Rack.Ready)
+<span class='ln'> 776</span> 		return;
+<span class='ln'> 777</span> 
+<span class='ln'> 778</span> 	for(i=0; i&lt;Rack.Station_Count; i++)
+<span class='ln'> 779</span> 	{
+</div><div class='why'><b>설명</b><br>Sdim_BuildRange: 저장된 시작/끝으로 점유 구간을 만들고, 두 축이 다 있어야만 유효. 한 축만 있으면 경고만 하고 점유 없음. 경계에 딱 닿는 칸이 있으면 로그로 알려 줍니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 780 ~ 785</div><div class='src'><span class='ln'> 780</span> 		if(Rack.st[i].Type == STATION_NOT_USE)
+<span class='ln'> 781</span> 			continue;
+<span class='ln'> 782</span> 		if((Sdim[i].TravStart == 0) &amp;&amp; (Sdim[i].TravEnd == 0) &amp;&amp; (Sdim[i].LiftStart == 0) &amp;&amp; (Sdim[i].LiftEnd == 0))
+<span class='ln'> 783</span> 			continue;		// 저장된 값 없음 = 점유 없음
+<span class='ln'> 784</span> 
+<span class='ln'> 785</span> 		// 두 축 모두 저장돼 있어야 점유로 인정 (한 축만 저장했으면 무시). 시작 == 끝 은 한 점(칸 하나)으로 인정
+</div><div class='why'><b>설명</b><br>Sdim_BuildRange: 저장된 시작/끝으로 점유 구간을 만들고, 두 축이 다 있어야만 유효. 한 축만 있으면 경고만 하고 점유 없음. 경계에 딱 닿는 칸이 있으면 로그로 알려 줍니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 786 ~ 791</div><div class='src'><span class='ln'> 786</span> 		if(((Sdim[i].TravStart == 0) &amp;&amp; (Sdim[i].TravEnd == 0)) || ((Sdim[i].LiftStart == 0) &amp;&amp; (Sdim[i].LiftEnd == 0)))
+<span class='ln'> 787</span> 		{
+<span class='ln'> 788</span> #if RACKSETTING_LOG
+<span class='ln'> 789</span> 			printf("[RackSetting] WARNING: St%d start/end incomplete (trav %ld~%ld, lift %ld~%ld). Footprint ignored.\r\n",
+<span class='ln'> 790</span> 				i + 1, (long)Sdim[i].TravStart, (long)Sdim[i].TravEnd, (long)Sdim[i].LiftStart, (long)Sdim[i].LiftEnd);
+<span class='ln'> 791</span> #endif
+</div><div class='why'><b>설명</b><br>Sdim_BuildRange: 저장된 시작/끝으로 점유 구간을 만들고, 두 축이 다 있어야만 유효. 한 축만 있으면 경고만 하고 점유 없음. 경계에 딱 닿는 칸이 있으면 로그로 알려 줍니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 792 ~ 797</div><div class='src'><span class='ln'> 792</span> 			continue;
+<span class='ln'> 793</span> 		}
+<span class='ln'> 794</span> 
+<span class='ln'> 795</span> 		SdimRange[i].Valid = 1;
+<span class='ln'> 796</span> 		SdimRange[i].Side = (Rack.st[i].ForkDepth &lt; 0) ? LEFT : RIGHT;		// 포크 부호: + 우측, - 좌측
+<span class='ln'> 797</span> 		// 시작/끝 어느 쪽을 먼저 저장했는지와 상관없이 작은 값 ~ 큰 값
+</div><div class='why'><b>설명</b><br>Sdim_BuildRange: 저장된 시작/끝으로 점유 구간을 만들고, 두 축이 다 있어야만 유효. 한 축만 있으면 경고만 하고 점유 없음. 경계에 딱 닿는 칸이 있으면 로그로 알려 줍니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 798 ~ 803</div><div class='src'><span class='ln'> 798</span> 		SdimRange[i].TravStart = (Sdim[i].TravStart &lt; Sdim[i].TravEnd) ? Sdim[i].TravStart : Sdim[i].TravEnd;
+<span class='ln'> 799</span> 		SdimRange[i].TravEnd = (Sdim[i].TravStart &lt; Sdim[i].TravEnd) ? Sdim[i].TravEnd : Sdim[i].TravStart;
+<span class='ln'> 800</span> 		SdimRange[i].LiftStart = (Sdim[i].LiftStart &lt; Sdim[i].LiftEnd) ? Sdim[i].LiftStart : Sdim[i].LiftEnd;
+<span class='ln'> 801</span> 		SdimRange[i].LiftEnd = (Sdim[i].LiftStart &lt; Sdim[i].LiftEnd) ? Sdim[i].LiftEnd : Sdim[i].LiftStart;
+<span class='ln'> 802</span> 
+<span class='ln'> 803</span> #if RACKSETTING_LOG
+</div><div class='why'><b>설명</b><br>Sdim_BuildRange: 저장된 시작/끝으로 점유 구간을 만들고, 두 축이 다 있어야만 유효. 한 축만 있으면 경고만 하고 점유 없음. 경계에 딱 닿는 칸이 있으면 로그로 알려 줍니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 804 ~ 809</div><div class='src'><span class='ln'> 804</span> 		// 스테이션 구간 끝이 베이 칸 경계에 딱 닿으면 침범으로 보지 않는다 -&gt; 시작/끝 위치를 사람이 다시 확인하도록 경고
+<span class='ln'> 805</span> 		for(j=0; j&lt;Rack.Bay_Count; j++)
+<span class='ln'> 806</span> 		{
+<span class='ln'> 807</span> 			if(Bay_Cell_Relation(SdimRange[i].Side, j + 1, SdimRange[i].TravStart, SdimRange[i].TravEnd) == 2)
+<span class='ln'> 808</span> 			{
+<span class='ln'> 809</span> 				printf("[RackSetting] WARNING: St%d trav range %ld~%ld exactly touches %s Bay%d cell edge (not blocked). Re-check start/end position.\r\n",
+</div><div class='why'><b>설명</b><br>Sdim_BuildRange: 저장된 시작/끝으로 점유 구간을 만들고, 두 축이 다 있어야만 유효. 한 축만 있으면 경고만 하고 점유 없음. 경계에 딱 닿는 칸이 있으면 로그로 알려 줍니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 810 ~ 815</div><div class='src'><span class='ln'> 810</span> 					i + 1, (long)SdimRange[i].TravStart, (long)SdimRange[i].TravEnd,
+<span class='ln'> 811</span> 					(SdimRange[i].Side == LEFT) ? "Left" : "Right", j + 1);
+<span class='ln'> 812</span> 			}
+<span class='ln'> 813</span> 		}
+<span class='ln'> 814</span> 		for(j=0; j&lt;Rack.Level_Count; j++)
+<span class='ln'> 815</span> 		{
+</div><div class='why'><b>설명</b><br>Sdim_BuildRange: 저장된 시작/끝으로 점유 구간을 만들고, 두 축이 다 있어야만 유효. 한 축만 있으면 경고만 하고 점유 없음. 경계에 딱 닿는 칸이 있으면 로그로 알려 줍니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 816 ~ 821</div><div class='src'><span class='ln'> 816</span> 			if(Level_Cell_Relation(SdimRange[i].Side, j + 1, SdimRange[i].LiftStart, SdimRange[i].LiftEnd) == 2)
+<span class='ln'> 817</span> 			{
+<span class='ln'> 818</span> 				printf("[RackSetting] WARNING: St%d lift range %ld~%ld exactly touches %s Level%d cell edge (not blocked). Re-check start/end position.\r\n",
+<span class='ln'> 819</span> 					i + 1, (long)SdimRange[i].LiftStart, (long)SdimRange[i].LiftEnd,
+<span class='ln'> 820</span> 					(SdimRange[i].Side == LEFT) ? "Left" : "Right", j + 1);
+<span class='ln'> 821</span> 			}
+</div><div class='why'><b>설명</b><br>Sdim_BuildRange: 저장된 시작/끝으로 점유 구간을 만들고, 두 축이 다 있어야만 유효. 한 축만 있으면 경고만 하고 점유 없음. 경계에 딱 닿는 칸이 있으면 로그로 알려 줍니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 822 ~ 826</div><div class='src'><span class='ln'> 822</span> 		}
+<span class='ln'> 823</span> #endif
+<span class='ln'> 824</span> 
+<span class='ln'> 825</span> 	}
+<span class='ln'> 826</span> }
+</div><div class='why'><b>설명</b><br>Sdim_BuildRange: 저장된 시작/끝으로 점유 구간을 만들고, 두 축이 다 있어야만 유효. 한 축만 있으면 경고만 하고 점유 없음. 경계에 딱 닿는 칸이 있으면 로그로 알려 줍니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 827</div><div class='src'><span class='ln'> 827</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 828 ~ 833</div><div class='src'><span class='ln'> 828</span> // 이 칸(side, 베이번호, 레벨번호)이 스테이션이 차지한 칸인지 (Is_Prohibited 에서 호출)
+<span class='ln'> 829</span> static INT08U Is_Station_Blocked(INT08U side, INT16U bay, INT08U level)
+<span class='ln'> 830</span> {
+<span class='ln'> 831</span> 	INT08U i;
+<span class='ln'> 832</span> 
+<span class='ln'> 833</span> 	if(!Rack.Ready)
+</div><div class='why'><b>설명</b><br>Is_Station_Blocked: 그 칸이 어떤 스테이션 점유에 겹치는지. 주행·승강 둘 다 겹쳐야 막힙니다. 같은 쪽(좌/우)만.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 834 ~ 839</div><div class='src'><span class='ln'> 834</span> 		return 0;
+<span class='ln'> 835</span> 
+<span class='ln'> 836</span> 	side &amp;= 1;
+<span class='ln'> 837</span> 	if((bay == 0) || (bay &gt; Rack.Bay_Count) || (level == 0) || (level &gt; Rack.Level_Count))
+<span class='ln'> 838</span> 		return 0;
+<span class='ln'> 839</span> 
+</div><div class='why'><b>설명</b><br>Is_Station_Blocked: 그 칸이 어떤 스테이션 점유에 겹치는지. 주행·승강 둘 다 겹쳐야 막힙니다. 같은 쪽(좌/우)만.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 840 ~ 845</div><div class='src'><span class='ln'> 840</span> 	for(i=0; i&lt;Rack.Station_Count; i++)
+<span class='ln'> 841</span> 	{
+<span class='ln'> 842</span> 		if(!SdimRange[i].Valid)
+<span class='ln'> 843</span> 			continue;
+<span class='ln'> 844</span> 		if(SdimRange[i].Side != side)
+<span class='ln'> 845</span> 			continue;
+</div><div class='why'><b>설명</b><br>Is_Station_Blocked: 그 칸이 어떤 스테이션 점유에 겹치는지. 주행·승강 둘 다 겹쳐야 막힙니다. 같은 쪽(좌/우)만.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 846 ~ 851</div><div class='src'><span class='ln'> 846</span> 		if(Bay_Cell_Relation(side, bay, SdimRange[i].TravStart, SdimRange[i].TravEnd) != 1)
+<span class='ln'> 847</span> 			continue;		// 베이 칸 폭이 구간과 겹칠 때만 침범 (딱 닿기만 하면 침범 아님)
+<span class='ln'> 848</span> 		if(Level_Cell_Relation(side, level, SdimRange[i].LiftStart, SdimRange[i].LiftEnd) != 1)
+<span class='ln'> 849</span> 			continue;		// 레벨 칸 폭이 구간과 겹칠 때만 침범 (딱 닿기만 하면 침범 아님)
+<span class='ln'> 850</span> 		return 1;
+<span class='ln'> 851</span> 	}
+</div><div class='why'><b>설명</b><br>Is_Station_Blocked: 그 칸이 어떤 스테이션 점유에 겹치는지. 주행·승강 둘 다 겹쳐야 막힙니다. 같은 쪽(좌/우)만.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 852 ~ 853</div><div class='src'><span class='ln'> 852</span> 	return 0;
+<span class='ln'> 853</span> }
+</div><div class='why'><b>설명</b><br>Is_Station_Blocked: 그 칸이 어떤 스테이션 점유에 겹치는지. 주행·승강 둘 다 겹쳐야 막힙니다. 같은 쪽(좌/우)만.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 854</div><div class='src'><span class='ln'> 854</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 855 ~ 860</div><div class='src'><span class='ln'> 855</span> // 플래시(RAM 미러 m_ExtSEnv1.Reserved)에서 Sdim 읽기.
+<span class='ln'> 856</span> //   저장된 적 없음 -&gt; 점유 없음(OK)
+<span class='ln'> 857</span> //   CRC 불일치     -&gt; 점유 없음 + ERR_CONFIG + 에러 코드 저장 (ERROR1_MCU_PARAM_DATA, 6, 0 : Station CRC 오류와 동일)
+<span class='ln'> 858</span> static INT08U Sdim_LoadFlash(void)
+<span class='ln'> 859</span> {
+<span class='ln'> 860</span> 	StDimBlock_t b;
+</div><div class='why'><b>설명</b><br>Sdim_LoadFlash: 외부 기억장치 미러에서 점유 값을 읽습니다. 이름표 없으면 ‘저장된 적 없음’. 검사값 틀리면 에러 코드 남기고 점유 없음.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 861 ~ 866</div><div class='src'><span class='ln'> 861</span> 	INT16U crc;
+<span class='ln'> 862</span> 
+<span class='ln'> 863</span> 	memset(Sdim, 0, sizeof(Sdim));
+<span class='ln'> 864</span> 	memcpy(&amp;b, m_ExtSEnv1.Reserved, sizeof(StDimBlock_t));
+<span class='ln'> 865</span> 
+<span class='ln'> 866</span> 	if(checkFusingString(b.InitCode, (INT08U*)SDIM_INIT_CODE, 4))
+</div><div class='why'><b>설명</b><br>Sdim_LoadFlash: 외부 기억장치 미러에서 점유 값을 읽습니다. 이름표 없으면 ‘저장된 적 없음’. 검사값 틀리면 에러 코드 남기고 점유 없음.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 867 ~ 872</div><div class='src'><span class='ln'> 867</span> 		return OK;
+<span class='ln'> 868</span> 
+<span class='ln'> 869</span> 	crc = crcInitStrCalc(0x0000, (INT08U*)b.Dim, sizeof(b.Dim));
+<span class='ln'> 870</span> 	if(crc != b.DataCRC)
+<span class='ln'> 871</span> 	{
+<span class='ln'> 872</span> #if RACKSETTING_LOG
+</div><div class='why'><b>설명</b><br>Sdim_LoadFlash: 외부 기억장치 미러에서 점유 값을 읽습니다. 이름표 없으면 ‘저장된 적 없음’. 검사값 틀리면 에러 코드 남기고 점유 없음.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 873 ~ 878</div><div class='src'><span class='ln'> 873</span> 		printf("[RackSetting] Station dim CRC error. DataCRC: 0x%04x CalcCRC: 0x%04x\r\n", b.DataCRC, crc);
+<span class='ln'> 874</span> #endif
+<span class='ln'> 875</span> 		// 기존 Station 설정 CRC 오류(Station_Config_Init)와 같은 에러 코드로 저장
+<span class='ln'> 876</span> 		save_error_code(ERROR1_MCU_PARAM_DATA, 6, 0);
+<span class='ln'> 877</span> 		return ERR_CONFIG;
+<span class='ln'> 878</span> 	}
+</div><div class='why'><b>설명</b><br>Sdim_LoadFlash: 외부 기억장치 미러에서 점유 값을 읽습니다. 이름표 없으면 ‘저장된 적 없음’. 검사값 틀리면 에러 코드 남기고 점유 없음.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 879 ~ 882</div><div class='src'><span class='ln'> 879</span> 
+<span class='ln'> 880</span> 	memcpy(Sdim, b.Dim, sizeof(Sdim));
+<span class='ln'> 881</span> 	return OK;
+<span class='ln'> 882</span> }
+</div><div class='why'><b>설명</b><br>Sdim_LoadFlash: 외부 기억장치 미러에서 점유 값을 읽습니다. 이름표 없으면 ‘저장된 적 없음’. 검사값 틀리면 에러 코드 남기고 점유 없음.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 883</div><div class='src'><span class='ln'> 883</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 884 ~ 889</div><div class='src'><span class='ln'> 884</span> // 편집한 값을 플래시에 저장하고 적용 (기존 Set_Station_Config 와 같은 방식: 읽고 -&gt; 고치고 -&gt; 4KB 전체 쓰기)
+<span class='ln'> 885</span> static void Sdim_Save(void)
+<span class='ln'> 886</span> {
+<span class='ln'> 887</span> 	StDimBlock_t b;
+<span class='ln'> 888</span> 
+<span class='ln'> 889</span> 	ExtFlash_ReadData(EXT_RACK_ENV1_ADDR_START, (INT08U*)&amp;m_ExtSEnv1, sizeof(ExtFlashSEnv1));
+</div><div class='why'><b>설명</b><br>Sdim_Save: 편집값을 플래시에 쓰고 적용 구간을 다시 계산합니다. 값이 같으면 플래시를 다시 쓰지 않습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 890 ~ 895</div><div class='src'><span class='ln'> 890</span> 
+<span class='ln'> 891</span> 	memset(&amp;b, 0, sizeof(b));
+<span class='ln'> 892</span> 	memcpy(b.InitCode, SDIM_INIT_CODE, 4);
+<span class='ln'> 893</span> 	memcpy(b.Dim, SdimEdit, sizeof(b.Dim));
+<span class='ln'> 894</span> 	b.DataCRC = crcInitStrCalc(0x0000, (INT08U*)b.Dim, sizeof(b.Dim));
+<span class='ln'> 895</span> 
+</div><div class='why'><b>설명</b><br>Sdim_Save: 편집값을 플래시에 쓰고 적용 구간을 다시 계산합니다. 값이 같으면 플래시를 다시 쓰지 않습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 896 ~ 901</div><div class='src'><span class='ln'> 896</span> 	if(memcmp(m_ExtSEnv1.Reserved, &amp;b, sizeof(b)))
+<span class='ln'> 897</span> 	{
+<span class='ln'> 898</span> 		memcpy(m_ExtSEnv1.Reserved, &amp;b, sizeof(b));
+<span class='ln'> 899</span> 		ExtFlash_WriteData(EXT_RACK_ENV1_ADDR_START, (INT08U*)&amp;m_ExtSEnv1, sizeof(ExtFlashSEnv1));
+<span class='ln'> 900</span> #if RACKSETTING_LOG
+<span class='ln'> 901</span> 		printf("[RackSetting] Station dim save to external flash. DataCRC: 0x%04x\r\n", b.DataCRC);
+</div><div class='why'><b>설명</b><br>Sdim_Save: 편집값을 플래시에 쓰고 적용 구간을 다시 계산합니다. 값이 같으면 플래시를 다시 쓰지 않습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 902 ~ 907</div><div class='src'><span class='ln'> 902</span> #endif
+<span class='ln'> 903</span> 	}
+<span class='ln'> 904</span> 	else
+<span class='ln'> 905</span> 	{
+<span class='ln'> 906</span> #if RACKSETTING_LOG
+<span class='ln'> 907</span> 		printf("[RackSetting] Station dim same setting. Do not save in external flash.\r\n");
+</div><div class='why'><b>설명</b><br>Sdim_Save: 편집값을 플래시에 쓰고 적용 구간을 다시 계산합니다. 값이 같으면 플래시를 다시 쓰지 않습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 908 ~ 913</div><div class='src'><span class='ln'> 908</span> #endif
+<span class='ln'> 909</span> 	}
+<span class='ln'> 910</span> 
+<span class='ln'> 911</span> 	memcpy(Sdim, SdimEdit, sizeof(Sdim));
+<span class='ln'> 912</span> 	Sdim_BuildRange();
+<span class='ln'> 913</span> }
+</div><div class='why'><b>설명</b><br>Sdim_Save: 편집값을 플래시에 쓰고 적용 구간을 다시 계산합니다. 값이 같으면 플래시를 다시 쓰지 않습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 914</div><div class='src'><span class='ln'> 914</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='sec-banner'>7. 부팅 진입점 · DEBUG 창 입력 처리</div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 915 ~ 920</div><div class='src'><span class='ln'> 915</span> // 외부 호출: RackSetting_InitAll() 대신 이 함수를 호출 (부팅, 0x95, 0x99 수신 후)
+<span class='ln'> 916</span> //   Vexi 복사본을 다시 만든 뒤 저장된 점유 값을 읽어 점유 구간을 다시 계산한다.
+<span class='ln'> 917</span> //   반환값은 RackSetting_InitAll() 결과 (점유 값 읽기 실패는 반환값에 영향 없음, 점유 없음으로 동작)
+<span class='ln'> 918</span> INT08U RackSetting_InitFull(void)
+<span class='ln'> 919</span> {
+<span class='ln'> 920</span> 	INT08U r;
+</div><div class='why'><b>설명</b><br>RackSetting_InitFull: 부팅·설정 다시 받기 후 공식 진입점. 정렬+금지랙 복사 후 점유 읽고 구간 계산. 호출: main.c Load_ExtFlash_Setting 끝, com_tml.c 설정 수신/클리어 여러 곳.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 921 ~ 926</div><div class='src'><span class='ln'> 921</span> 
+<span class='ln'> 922</span> 	Sdim_Mode = 0;
+<span class='ln'> 923</span> 	r = RackSetting_InitAll();
+<span class='ln'> 924</span> 
+<span class='ln'> 925</span> 	Sdim_LoadFlash();
+<span class='ln'> 926</span> 	Sdim_BuildRange();
+</div><div class='why'><b>설명</b><br>RackSetting_InitFull: 부팅·설정 다시 받기 후 공식 진입점. 정렬+금지랙 복사 후 점유 읽고 구간 계산. 호출: main.c Load_ExtFlash_Setting 끝, com_tml.c 설정 수신/클리어 여러 곳.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 927 ~ 928</div><div class='src'><span class='ln'> 927</span> 	return r;
+<span class='ln'> 928</span> }
+</div><div class='why'><b>설명</b><br>RackSetting_InitFull: 부팅·설정 다시 받기 후 공식 진입점. 정렬+금지랙 복사 후 점유 읽고 구간 계산. 호출: main.c Load_ExtFlash_Setting 끝, com_tml.c 설정 수신/클리어 여러 곳.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 929</div><div class='src'><span class='ln'> 929</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 930 ~ 935</div><div class='src'><span class='ln'> 930</span> // 외부 호출: Vexi Developer 의 1~10번 [제어] 명령(rxFuncControlReq)에서 매번 호출 (사용방법은 위 설명)
+<span class='ln'> 931</span> //   반환 1 = 이 모듈이 처리한 명령, 0 = 해당 없음 (원래 코드가 그대로 처리)
+<span class='ln'> 932</span> //   4번 칸은 원래 "모드 비밀번호" 칸이다 (9300 = 위치제어 모드 등). 여기에 1000+스테이션번호를 넣으면 그 스테이션 편집 시작.
+<span class='ln'> 933</span> //   편집 중에는 5(축) / 6(시작) / 7(끝)번 칸을 이 모듈이 가져간다 (원래 5번 칸은 브레이크 명령 등이라 편집 중에만).
+<span class='ln'> 934</span> //   4번 칸에 1001~1050 이외의 값(0, 9300 등)을 넣으면 편집이 끝나고 그 값은 원래 코드가 그대로 처리한다.
+<span class='ln'> 935</span> INT08U RackSetting_FuncCtrl(INT08U index, INT32S value)
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 936 ~ 941</div><div class='src'><span class='ln'> 936</span> {
+<span class='ln'> 937</span> 	INT08U n;
+<span class='ln'> 938</span> 	INT32S lo, hi;
+<span class='ln'> 939</span> 
+<span class='ln'> 940</span> 	// 편집 중인데 Setup 모드가 끝났거나 오래 방치됐으면 종료
+<span class='ln'> 941</span> 	if(Sdim_Mode)
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 942 ~ 947</div><div class='src'><span class='ln'> 942</span> 	{
+<span class='ln'> 943</span> 		if((!Sdim_Gate()) || (getCalcTimer1ms(Sdim_Timer) &gt; SDIM_TIMEOUT_MS))
+<span class='ln'> 944</span> 		{
+<span class='ln'> 945</span> 			Sdim_Mode = 0;
+<span class='ln'> 946</span> 			Sdim_Axis = SDIM_AXIS_NONE;
+<span class='ln'> 947</span> 			Sdim_StartSet = 0;
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 948 ~ 953</div><div class='src'><span class='ln'> 948</span> 		}
+<span class='ln'> 949</span> 	}
+<span class='ln'> 950</span> 
+<span class='ln'> 951</span> 	if(index == 4)
+<span class='ln'> 952</span> 	{
+<span class='ln'> 953</span> 		// 1001~1050 : 스테이션 선택 (편집 시작 / 다른 스테이션으로 변경)
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 954 ~ 959</div><div class='src'><span class='ln'> 954</span> 		if((value &gt; SDIM_CODE_SELECT) &amp;&amp; (value &lt;= (SDIM_CODE_SELECT + MAX_STATION_COUNT)))
+<span class='ln'> 955</span> 		{
+<span class='ln'> 956</span> 			if(!Sdim_Gate())
+<span class='ln'> 957</span> 				return 0;
+<span class='ln'> 958</span> 
+<span class='ln'> 959</span> 			n = (INT08U)(value - SDIM_CODE_SELECT);
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 960 ~ 965</div><div class='src'><span class='ln'> 960</span> 			if((n &gt; m_ExtSEnv1.StationEnv.TotalUseCnt) ||
+<span class='ln'> 961</span> 			   (m_ExtSEnv1.StationEnv.StationSet[n - 1].Type == STATION_NOT_USE))
+<span class='ln'> 962</span> 			{
+<span class='ln'> 963</span> #if RACKSETTING_LOG
+<span class='ln'> 964</span> 				printf("[RackSetting] ALARM: St%d is not a Vexi station. Ignored.\r\n", n);
+<span class='ln'> 965</span> #endif
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 966 ~ 971</div><div class='src'><span class='ln'> 966</span> 				return 1;		// Vexi 에 없는 스테이션 : 무시
+<span class='ln'> 967</span> 			}
+<span class='ln'> 968</span> 
+<span class='ln'> 969</span> 			if(Sdim_Mode == 0)
+<span class='ln'> 970</span> 				memcpy(SdimEdit, Sdim, sizeof(Sdim));	// 편집 시작 : 현재 적용 값을 복사
+<span class='ln'> 971</span> 
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 972 ~ 977</div><div class='src'><span class='ln'> 972</span> 			Sdim_Mode = n;
+<span class='ln'> 973</span> 			Sdim_Axis = SDIM_AXIS_NONE;
+<span class='ln'> 974</span> 			Sdim_StartSet = 0;
+<span class='ln'> 975</span> 			Sdim_Timer = m_pgmEnv.timer1ms;
+<span class='ln'> 976</span> 			m_pgmEnv.Enable_Setup_Move_Position = 0;	// 이동 명령으로 동작하지 않게 끔
+<span class='ln'> 977</span> #if RACKSETTING_LOG
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 978 ~ 983</div><div class='src'><span class='ln'> 978</span> 			printf("[RackSetting] Station dim edit start. St%d Side=%s\r\n", n,
+<span class='ln'> 979</span> 				(Rack.st[n - 1].ForkDepth &lt; 0) ? "Left" : "Right");
+<span class='ln'> 980</span> #endif
+<span class='ln'> 981</span> 			return 1;
+<span class='ln'> 982</span> 		}
+<span class='ln'> 983</span> 
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 984 ~ 989</div><div class='src'><span class='ln'> 984</span> 		// 편집 중 4번 칸에 1001~1050 이외의 값(0, 9300 등) : 편집 종료, 그 값은 원래 코드가 그대로 처리
+<span class='ln'> 985</span> 		if(Sdim_Mode != 0)
+<span class='ln'> 986</span> 		{
+<span class='ln'> 987</span> 			Sdim_Mode = 0;
+<span class='ln'> 988</span> 			Sdim_Axis = SDIM_AXIS_NONE;
+<span class='ln'> 989</span> 			Sdim_StartSet = 0;
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 990 ~ 995</div><div class='src'><span class='ln'> 990</span> #if RACKSETTING_LOG
+<span class='ln'> 991</span> 			printf("[RackSetting] Station dim edit end (idx=4 val=%ld).\r\n", (long)value);
+<span class='ln'> 992</span> #endif
+<span class='ln'> 993</span> 		}
+<span class='ln'> 994</span> 		return 0;
+<span class='ln'> 995</span> 	}
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 996 ~ 1001</div><div class='src'><span class='ln'> 996</span> 
+<span class='ln'> 997</span> 	// 편집 중 5(축) / 6(시작) / 7(끝)번 칸 : 원래 명령이 아니라 값 입력
+<span class='ln'> 998</span> 	if((Sdim_Mode != 0) &amp;&amp; ((index == 5) || (index == 6) || (index == 7)))
+<span class='ln'> 999</span> 	{
+<span class='ln'>1000</span> 		Sdim_Timer = m_pgmEnv.timer1ms;
+<span class='ln'>1001</span> 		m_pgmEnv.Enable_Setup_Move_Position = 0;		// 편집 중에는 어떤 경우에도 이동 명령으로 동작하지 않게
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1002 ~ 1007</div><div class='src'><span class='ln'>1002</span> 		n = Sdim_Mode - 1;
+<span class='ln'>1003</span> 
+<span class='ln'>1004</span> 		if(index == 5)
+<span class='ln'>1005</span> 		{
+<span class='ln'>1006</span> 			Sdim_Axis = SDIM_AXIS_NONE;
+<span class='ln'>1007</span> 			Sdim_StartSet = 0;
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1008 ~ 1013</div><div class='src'><span class='ln'>1008</span> 			if((value == SDIM_AXIS_TRAV) || (value == SDIM_AXIS_LIFT))
+<span class='ln'>1009</span> 			{
+<span class='ln'>1010</span> 				Sdim_Axis = (INT08U)value;
+<span class='ln'>1011</span> #if RACKSETTING_LOG
+<span class='ln'>1012</span> 				printf("[RackSetting] St%d axis=%s\r\n", Sdim_Mode, (value == SDIM_AXIS_TRAV) ? "Trav" : "Lift");
+<span class='ln'>1013</span> #endif
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1014 ~ 1019</div><div class='src'><span class='ln'>1014</span> 			}
+<span class='ln'>1015</span> 			else if(value == SDIM_AXIS_CLEAR)
+<span class='ln'>1016</span> 			{
+<span class='ln'>1017</span> 				memset(&amp;SdimEdit[n], 0, sizeof(StDim_t));
+<span class='ln'>1018</span> #if RACKSETTING_LOG
+<span class='ln'>1019</span> 				printf("[RackSetting] St%d footprint cleared.\r\n", Sdim_Mode);
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1020 ~ 1025</div><div class='src'><span class='ln'>1020</span> #endif
+<span class='ln'>1021</span> 				Sdim_Save();
+<span class='ln'>1022</span> 			}
+<span class='ln'>1023</span> 			else
+<span class='ln'>1024</span> 			{
+<span class='ln'>1025</span> #if RACKSETTING_LOG
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1026 ~ 1031</div><div class='src'><span class='ln'>1026</span> 				printf("[RackSetting] ALARM: idx=5 val=%ld invalid (0=Trav 1=Lift 2=Clear). Ignored.\r\n", (long)value);
+<span class='ln'>1027</span> #endif
+<span class='ln'>1028</span> 			}
+<span class='ln'>1029</span> 			return 1;
+<span class='ln'>1030</span> 		}
+<span class='ln'>1031</span> 
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1032 ~ 1037</div><div class='src'><span class='ln'>1032</span> 		if(index == 6)
+<span class='ln'>1033</span> 		{
+<span class='ln'>1034</span> 			Sdim_StartSet = 0;
+<span class='ln'>1035</span> 			if((value &gt;= 1) &amp;&amp; (value &lt;= SDIM_POS_MAX_MM))
+<span class='ln'>1036</span> 			{
+<span class='ln'>1037</span> 				Sdim_Start = value;
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1038 ~ 1043</div><div class='src'><span class='ln'>1038</span> 				Sdim_StartSet = 1;
+<span class='ln'>1039</span> #if RACKSETTING_LOG
+<span class='ln'>1040</span> 				printf("[RackSetting] St%d start=%ld\r\n", Sdim_Mode, (long)value);
+<span class='ln'>1041</span> #endif
+<span class='ln'>1042</span> 			}
+<span class='ln'>1043</span> 			else
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1044 ~ 1049</div><div class='src'><span class='ln'>1044</span> 			{
+<span class='ln'>1045</span> #if RACKSETTING_LOG
+<span class='ln'>1046</span> 				printf("[RackSetting] ALARM: idx=6 start val=%ld invalid (1~%d). Ignored.\r\n", (long)value, SDIM_POS_MAX_MM);
+<span class='ln'>1047</span> #endif
+<span class='ln'>1048</span> 			}
+<span class='ln'>1049</span> 			return 1;
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1050 ~ 1055</div><div class='src'><span class='ln'>1050</span> 		}
+<span class='ln'>1051</span> 
+<span class='ln'>1052</span> 		// index == 7 : 끝 위치 입력 -&gt; 여기서 한꺼번에 검사하고 저장
+<span class='ln'>1053</span> 		if(Sdim_Axis == SDIM_AXIS_NONE)
+<span class='ln'>1054</span> 		{
+<span class='ln'>1055</span> #if RACKSETTING_LOG
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1056 ~ 1061</div><div class='src'><span class='ln'>1056</span> 			printf("[RackSetting] ALARM: St%d axis(idx=5) not entered. End val=%ld ignored.\r\n", Sdim_Mode, (long)value);
+<span class='ln'>1057</span> #endif
+<span class='ln'>1058</span> 		}
+<span class='ln'>1059</span> 		else if(!Sdim_StartSet)
+<span class='ln'>1060</span> 		{
+<span class='ln'>1061</span> #if RACKSETTING_LOG
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1062 ~ 1067</div><div class='src'><span class='ln'>1062</span> 			printf("[RackSetting] ALARM: St%d start(idx=6) missing or invalid. End val=%ld ignored.\r\n", Sdim_Mode, (long)value);
+<span class='ln'>1063</span> #endif
+<span class='ln'>1064</span> 		}
+<span class='ln'>1065</span> 		else if((value &lt; 1) || (value &gt; SDIM_POS_MAX_MM))
+<span class='ln'>1066</span> 		{
+<span class='ln'>1067</span> #if RACKSETTING_LOG
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1068 ~ 1073</div><div class='src'><span class='ln'>1068</span> 			printf("[RackSetting] ALARM: St%d end val=%ld invalid (1~%d). Ignored.\r\n", Sdim_Mode, (long)value, SDIM_POS_MAX_MM);
+<span class='ln'>1069</span> #endif
+<span class='ln'>1070</span> 		}
+<span class='ln'>1071</span> 		else
+<span class='ln'>1072</span> 		{
+<span class='ln'>1073</span> 			// 시작 == 끝 이면 "한 점"이 속한 칸 하나만 막는다 (칸 하나짜리 스테이션)
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1074 ~ 1079</div><div class='src'><span class='ln'>1074</span> 			lo = (Sdim_Start &lt; value) ? Sdim_Start : value;
+<span class='ln'>1075</span> 			hi = (Sdim_Start &lt; value) ? value : Sdim_Start;
+<span class='ln'>1076</span> 			if(Sdim_Axis == SDIM_AXIS_TRAV)
+<span class='ln'>1077</span> 			{
+<span class='ln'>1078</span> 				SdimEdit[n].TravStart = lo;
+<span class='ln'>1079</span> 				SdimEdit[n].TravEnd = hi;
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1080 ~ 1085</div><div class='src'><span class='ln'>1080</span> 			}
+<span class='ln'>1081</span> 			else
+<span class='ln'>1082</span> 			{
+<span class='ln'>1083</span> 				SdimEdit[n].LiftStart = lo;
+<span class='ln'>1084</span> 				SdimEdit[n].LiftEnd = hi;
+<span class='ln'>1085</span> 			}
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1086 ~ 1091</div><div class='src'><span class='ln'>1086</span> #if RACKSETTING_LOG
+<span class='ln'>1087</span> 			printf("[RackSetting] St%d %s range %ld~%ld saved.\r\n", Sdim_Mode,
+<span class='ln'>1088</span> 				(Sdim_Axis == SDIM_AXIS_TRAV) ? "Trav" : "Lift", (long)lo, (long)hi);
+<span class='ln'>1089</span> #endif
+<span class='ln'>1090</span> 			Sdim_Save();
+<span class='ln'>1091</span> 		}
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1092 ~ 1097</div><div class='src'><span class='ln'>1092</span> 
+<span class='ln'>1093</span> 		// 한 번 입력이 끝나면(성공/실패 모두) 축과 시작 값은 지움 -&gt; 다음엔 5번, 6번 칸부터 다시
+<span class='ln'>1094</span> 		Sdim_Axis = SDIM_AXIS_NONE;
+<span class='ln'>1095</span> 		Sdim_StartSet = 0;
+<span class='ln'>1096</span> 		return 1;
+<span class='ln'>1097</span> 	}
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1098 ~ 1100</div><div class='src'><span class='ln'>1098</span> 
+<span class='ln'>1099</span> 	return 0;
+<span class='ln'>1100</span> }
+</div><div class='why'><b>설명</b><br>RackSetting_FuncCtrl: DEBUG 창 4~7번 칸 입력을 가로챕니다. 4번=스테이션 고르기/끝내기, 5=축 또는 삭제, 6=시작, 7=끝(이때 저장). 처리하면 1을 돌려 com_tml이 원래 switch로 안 가게 합니다. 관련 파일: Core/Src/com_tml.c rxFuncControlReq.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1101</div><div class='src'><span class='ln'>1101</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='sec-banner'>8. 점유 앞뒤 칸 · 작업 거절용 · 옛 번호와 비교 로그</div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1102 ~ 1107</div><div class='src'><span class='ln'>1102</span> // 스테이션 점유 구간 앞/뒤의 정상 베이/레벨 (선행 정위치의 끝 / 후행 정위치의 시작)
+<span class='ln'>1103</span> //   bay_prev / level_prev : 점유 구간보다 낮은 위치 쪽에서 가장 가까운 베이/레벨 번호 (없으면 0)
+<span class='ln'>1104</span> //   bay_next / level_next : 점유 구간보다 높은 위치 쪽에서 가장 가까운 베이/레벨 번호 (없으면 0)
+<span class='ln'>1105</span> // 반환 : 1 = 점유 범위가 설정된 스테이션, 0 = 점유 없음 또는 준비 안 됨
+<span class='ln'>1106</span> INT08U RackSetting_GetStationSpan(INT08U st_no, INT16U* bay_prev, INT16U* bay_next,
+<span class='ln'>1107</span> 								  INT08U* level_prev, INT08U* level_next)
+</div><div class='why'><b>설명</b><br>RackSetting_GetStationSpan: 점유 구간 앞뒤로 남아 있는 정상 베이/레벨 번호. 지금은 호출하는 곳이 거의 없지만, 나중에 표시·수동에 쓸 수 있게 만들어 둔 함수입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1108 ~ 1113</div><div class='src'><span class='ln'>1108</span> {
+<span class='ln'>1109</span> 	INT16U i;
+<span class='ln'>1110</span> 	INT08U s;
+<span class='ln'>1111</span> 	INT32S pos;
+<span class='ln'>1112</span> 	INT32S prev_pos, next_pos;
+<span class='ln'>1113</span> 	INT08U have_prev, have_next;
+</div><div class='why'><b>설명</b><br>RackSetting_GetStationSpan: 점유 구간 앞뒤로 남아 있는 정상 베이/레벨 번호. 지금은 호출하는 곳이 거의 없지만, 나중에 표시·수동에 쓸 수 있게 만들어 둔 함수입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1114 ~ 1119</div><div class='src'><span class='ln'>1114</span> 	const SdimRange_t* r;
+<span class='ln'>1115</span> 
+<span class='ln'>1116</span> 	*bay_prev = 0;
+<span class='ln'>1117</span> 	*bay_next = 0;
+<span class='ln'>1118</span> 	*level_prev = 0;
+<span class='ln'>1119</span> 	*level_next = 0;
+</div><div class='why'><b>설명</b><br>RackSetting_GetStationSpan: 점유 구간 앞뒤로 남아 있는 정상 베이/레벨 번호. 지금은 호출하는 곳이 거의 없지만, 나중에 표시·수동에 쓸 수 있게 만들어 둔 함수입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1120 ~ 1125</div><div class='src'><span class='ln'>1120</span> 
+<span class='ln'>1121</span> 	if(!Rack.Ready || (st_no == 0) || (st_no &gt; Rack.Station_Count))
+<span class='ln'>1122</span> 		return 0;
+<span class='ln'>1123</span> 
+<span class='ln'>1124</span> 	r = &amp;SdimRange[st_no - 1];
+<span class='ln'>1125</span> 	if(!r-&gt;Valid)
+</div><div class='why'><b>설명</b><br>RackSetting_GetStationSpan: 점유 구간 앞뒤로 남아 있는 정상 베이/레벨 번호. 지금은 호출하는 곳이 거의 없지만, 나중에 표시·수동에 쓸 수 있게 만들어 둔 함수입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1126 ~ 1131</div><div class='src'><span class='ln'>1126</span> 		return 0;
+<span class='ln'>1127</span> 
+<span class='ln'>1128</span> 	s = r-&gt;Side &amp; 1;
+<span class='ln'>1129</span> 
+<span class='ln'>1130</span> 	have_prev = 0;
+<span class='ln'>1131</span> 	have_next = 0;
+</div><div class='why'><b>설명</b><br>RackSetting_GetStationSpan: 점유 구간 앞뒤로 남아 있는 정상 베이/레벨 번호. 지금은 호출하는 곳이 거의 없지만, 나중에 표시·수동에 쓸 수 있게 만들어 둔 함수입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1132 ~ 1137</div><div class='src'><span class='ln'>1132</span> 	prev_pos = 0;
+<span class='ln'>1133</span> 	next_pos = 0;
+<span class='ln'>1134</span> 	for(i=0; i&lt;Rack.Bay_Count; i++)
+<span class='ln'>1135</span> 	{
+<span class='ln'>1136</span> 		pos = Rack.Bay_Position[s][i];
+<span class='ln'>1137</span> 		if(Bay_Cell_Relation(s, i + 1, r-&gt;TravStart, r-&gt;TravEnd) == 1)
+</div><div class='why'><b>설명</b><br>RackSetting_GetStationSpan: 점유 구간 앞뒤로 남아 있는 정상 베이/레벨 번호. 지금은 호출하는 곳이 거의 없지만, 나중에 표시·수동에 쓸 수 있게 만들어 둔 함수입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1138 ~ 1143</div><div class='src'><span class='ln'>1138</span> 			continue;		// 침범당한 베이는 앞/뒤 후보가 아님
+<span class='ln'>1139</span> 		if(pos &lt; r-&gt;TravStart)
+<span class='ln'>1140</span> 		{
+<span class='ln'>1141</span> 			if(!have_prev || (pos &gt; prev_pos))
+<span class='ln'>1142</span> 			{
+<span class='ln'>1143</span> 				have_prev = 1;
+</div><div class='why'><b>설명</b><br>RackSetting_GetStationSpan: 점유 구간 앞뒤로 남아 있는 정상 베이/레벨 번호. 지금은 호출하는 곳이 거의 없지만, 나중에 표시·수동에 쓸 수 있게 만들어 둔 함수입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1144 ~ 1149</div><div class='src'><span class='ln'>1144</span> 				prev_pos = pos;
+<span class='ln'>1145</span> 				*bay_prev = i + 1;
+<span class='ln'>1146</span> 			}
+<span class='ln'>1147</span> 		}
+<span class='ln'>1148</span> 		else
+<span class='ln'>1149</span> 		{
+</div><div class='why'><b>설명</b><br>RackSetting_GetStationSpan: 점유 구간 앞뒤로 남아 있는 정상 베이/레벨 번호. 지금은 호출하는 곳이 거의 없지만, 나중에 표시·수동에 쓸 수 있게 만들어 둔 함수입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1150 ~ 1155</div><div class='src'><span class='ln'>1150</span> 			if(!have_next || (pos &lt; next_pos))
+<span class='ln'>1151</span> 			{
+<span class='ln'>1152</span> 				have_next = 1;
+<span class='ln'>1153</span> 				next_pos = pos;
+<span class='ln'>1154</span> 				*bay_next = i + 1;
+<span class='ln'>1155</span> 			}
+</div><div class='why'><b>설명</b><br>RackSetting_GetStationSpan: 점유 구간 앞뒤로 남아 있는 정상 베이/레벨 번호. 지금은 호출하는 곳이 거의 없지만, 나중에 표시·수동에 쓸 수 있게 만들어 둔 함수입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1156 ~ 1161</div><div class='src'><span class='ln'>1156</span> 		}
+<span class='ln'>1157</span> 	}
+<span class='ln'>1158</span> 
+<span class='ln'>1159</span> 	have_prev = 0;
+<span class='ln'>1160</span> 	have_next = 0;
+<span class='ln'>1161</span> 	prev_pos = 0;
+</div><div class='why'><b>설명</b><br>RackSetting_GetStationSpan: 점유 구간 앞뒤로 남아 있는 정상 베이/레벨 번호. 지금은 호출하는 곳이 거의 없지만, 나중에 표시·수동에 쓸 수 있게 만들어 둔 함수입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1162 ~ 1167</div><div class='src'><span class='ln'>1162</span> 	next_pos = 0;
+<span class='ln'>1163</span> 	for(i=0; i&lt;Rack.Level_Count; i++)
+<span class='ln'>1164</span> 	{
+<span class='ln'>1165</span> 		pos = Rack.Level_Position[s][i];
+<span class='ln'>1166</span> 		if(Level_Cell_Relation(s, i + 1, r-&gt;LiftStart, r-&gt;LiftEnd) == 1)
+<span class='ln'>1167</span> 			continue;		// 침범당한 레벨은 앞/뒤 후보가 아님
+</div><div class='why'><b>설명</b><br>RackSetting_GetStationSpan: 점유 구간 앞뒤로 남아 있는 정상 베이/레벨 번호. 지금은 호출하는 곳이 거의 없지만, 나중에 표시·수동에 쓸 수 있게 만들어 둔 함수입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1168 ~ 1173</div><div class='src'><span class='ln'>1168</span> 		if(pos &lt; r-&gt;LiftStart)
+<span class='ln'>1169</span> 		{
+<span class='ln'>1170</span> 			if(!have_prev || (pos &gt; prev_pos))
+<span class='ln'>1171</span> 			{
+<span class='ln'>1172</span> 				have_prev = 1;
+<span class='ln'>1173</span> 				prev_pos = pos;
+</div><div class='why'><b>설명</b><br>RackSetting_GetStationSpan: 점유 구간 앞뒤로 남아 있는 정상 베이/레벨 번호. 지금은 호출하는 곳이 거의 없지만, 나중에 표시·수동에 쓸 수 있게 만들어 둔 함수입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1174 ~ 1179</div><div class='src'><span class='ln'>1174</span> 				*level_prev = (INT08U)(i + 1);
+<span class='ln'>1175</span> 			}
+<span class='ln'>1176</span> 		}
+<span class='ln'>1177</span> 		else
+<span class='ln'>1178</span> 		{
+<span class='ln'>1179</span> 			if(!have_next || (pos &lt; next_pos))
+</div><div class='why'><b>설명</b><br>RackSetting_GetStationSpan: 점유 구간 앞뒤로 남아 있는 정상 베이/레벨 번호. 지금은 호출하는 곳이 거의 없지만, 나중에 표시·수동에 쓸 수 있게 만들어 둔 함수입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1180 ~ 1185</div><div class='src'><span class='ln'>1180</span> 			{
+<span class='ln'>1181</span> 				have_next = 1;
+<span class='ln'>1182</span> 				next_pos = pos;
+<span class='ln'>1183</span> 				*level_next = (INT08U)(i + 1);
+<span class='ln'>1184</span> 			}
+<span class='ln'>1185</span> 		}
+</div><div class='why'><b>설명</b><br>RackSetting_GetStationSpan: 점유 구간 앞뒤로 남아 있는 정상 베이/레벨 번호. 지금은 호출하는 곳이 거의 없지만, 나중에 표시·수동에 쓸 수 있게 만들어 둔 함수입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1186 ~ 1189</div><div class='src'><span class='ln'>1186</span> 	}
+<span class='ln'>1187</span> 
+<span class='ln'>1188</span> 	return 1;
+<span class='ln'>1189</span> }
+</div><div class='why'><b>설명</b><br>RackSetting_GetStationSpan: 점유 구간 앞뒤로 남아 있는 정상 베이/레벨 번호. 지금은 호출하는 곳이 거의 없지만, 나중에 표시·수동에 쓸 수 있게 만들어 둔 함수입니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1190</div><div class='src'><span class='ln'>1190</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1191 ~ 1196</div><div class='src'><span class='ln'>1191</span> // 스테이션 점유 범위가 하나라도 적용 중인지 (1 = 있음)
+<span class='ln'>1192</span> //   Check_Order_Prohibit_Rack / _1 / Check_Task_Prohibit_Rack 이 "금지랙이 0개면 검사 생략" 하기 전에 확인용.
+<span class='ln'>1193</span> //   준비 안 됨(Rack.Ready == 0) 이거나 입력한 점유 값이 없으면 0 -&gt; 기존 동작 그대로.
+<span class='ln'>1194</span> INT08U RackSetting_HasStationBlock(void)
+<span class='ln'>1195</span> {
+<span class='ln'>1196</span> 	INT08U i;
+</div><div class='why'><b>설명</b><br>RackSetting_HasStationBlock: 점유가 하나라도 있으면 1. ‘금지랙 0개면 검사 생략’을 막기 위해 Order/Task 금지 검사 앞에 붙입니다. 관련: Check_Order_Prohibit_Rack, Check_Order_Prohibit_Rack_1, Check_Task_Prohibit_Rack (dev_SRM.c).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1197 ~ 1202</div><div class='src'><span class='ln'>1197</span> 
+<span class='ln'>1198</span> 	if(!Rack.Ready)
+<span class='ln'>1199</span> 		return 0;
+<span class='ln'>1200</span> 
+<span class='ln'>1201</span> 	for(i=0; i&lt;Rack.Station_Count; i++)
+<span class='ln'>1202</span> 	{
+</div><div class='why'><b>설명</b><br>RackSetting_HasStationBlock: 점유가 하나라도 있으면 1. ‘금지랙 0개면 검사 생략’을 막기 위해 Order/Task 금지 검사 앞에 붙입니다. 관련: Check_Order_Prohibit_Rack, Check_Order_Prohibit_Rack_1, Check_Task_Prohibit_Rack (dev_SRM.c).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1203 ~ 1207</div><div class='src'><span class='ln'>1203</span> 		if(SdimRange[i].Valid)
+<span class='ln'>1204</span> 			return 1;
+<span class='ln'>1205</span> 	}
+<span class='ln'>1206</span> 	return 0;
+<span class='ln'>1207</span> }
+</div><div class='why'><b>설명</b><br>RackSetting_HasStationBlock: 점유가 하나라도 있으면 1. ‘금지랙 0개면 검사 생략’을 막기 위해 Order/Task 금지 검사 앞에 붙입니다. 관련: Check_Order_Prohibit_Rack, Check_Order_Prohibit_Rack_1, Check_Task_Prohibit_Rack (dev_SRM.c).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1208</div><div class='src'><span class='ln'>1208</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1209 ~ 1214</div><div class='src'><span class='ln'>1209</span> // 포크 작업 칸(행, 베이번호, 레벨번호)이 스테이션이 차지한 칸인지 (1 = 점유 칸, Check_Prohibit_Rack 에서 호출)
+<span class='ln'>1210</span> //   행 -&gt; 좌우 : 싱글딥 1행 = 좌, 2행 = 우 / 더블딥 1,2행 = 좌, 3,4행 = 우 (기존 금지랙 판정의 Row_ID 규칙과 같음)
+<span class='ln'>1211</span> //   행이 0 이거나 베이/레벨이 0 이면 0 (판단 불가 -&gt; 기존 동작 그대로)
+<span class='ln'>1212</span> INT08U RackSetting_IsStationCellRow(INT08U row, INT16U bay, INT08U level)
+<span class='ln'>1213</span> {
+<span class='ln'>1214</span> 	INT08U first_right_row;
+</div><div class='why'><b>설명</b><br>RackSetting_IsStationCellRow: 작업 칸의 행 번호로 좌/우를 짐작한 뒤 점유 칸인지. 관련: Check_Prohibit_Rack 끝 (결과 코드 11).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1215 ~ 1220</div><div class='src'><span class='ln'>1215</span> 
+<span class='ln'>1216</span> 	if((row == 0) || (bay == 0) || (level == 0))
+<span class='ln'>1217</span> 		return 0;
+<span class='ln'>1218</span> 
+<span class='ln'>1219</span> 	first_right_row = (m_ExtSEnv.Machine.mType.Fork_Type == FORK_TYPE_SINGLE_DEEP) ? 2 : 3;
+<span class='ln'>1220</span> 
+</div><div class='why'><b>설명</b><br>RackSetting_IsStationCellRow: 작업 칸의 행 번호로 좌/우를 짐작한 뒤 점유 칸인지. 관련: Check_Prohibit_Rack 끝 (결과 코드 11).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1221 ~ 1222</div><div class='src'><span class='ln'>1221</span> 	return Is_Station_Blocked((row &gt;= first_right_row) ? RIGHT : LEFT, bay, level);
+<span class='ln'>1222</span> }
+</div><div class='why'><b>설명</b><br>RackSetting_IsStationCellRow: 작업 칸의 행 번호로 좌/우를 짐작한 뒤 점유 칸인지. 관련: Check_Prohibit_Rack 끝 (결과 코드 11).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1223</div><div class='src'><span class='ln'>1223</span> 
+</div><div class='why'><b>설명</b><br>블록을 열고 닫거나 빈 줄입니다. 동작은 없습니다.</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1224 ~ 1229</div><div class='src'><span class='ln'>1224</span> ///---------------------------------------------
+<span class='ln'>1225</span> /// 비교 전용 (동작에 쓰지 않음)
+<span class='ln'>1226</span> ///---------------------------------------------
+<span class='ln'>1227</span> 
+<span class='ln'>1228</span> // 기존 사이트 함수(Site_N)가 계산한 PosFork1 번호와, 정렬 배열로 계산한 번호를 비교만 한다.
+<span class='ln'>1229</span> //   - 크레인 동작에 쓰는 값은 건드리지 않는다(읽기만 하고, 결과는 로그/카운터로만 남김).
+</div><div class='why'><b>설명</b><br>RackSetting_ShadowCompare: 옛 사이트 판정 번호와 새 Locate 번호를 로그만 비교. 동작은 안 바꿈. POSITION_FUNC=1이면 호출 자체가 빠져 있을 수 있음. 관련: Check_Travel_Hoist_Position_State 맨 앞(스위치 0일 때).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1230 ~ 1235</div><div class='src'><span class='ln'>1230</span> //   - 주행/승강이 멈춰 있을 때(정위치 판정 구간)만 비교한다. 이동 중에는 두 방식의 창 크기가 달라 항상 다르게 나온다.
+<span class='ln'>1231</span> //   - 호출 위치: Check_Travel_Hoist_Position_State() 맨 앞(Bay/Level 을 0으로 만들기 전 = 기존 계산 결과 그대로)
+<span class='ln'>1232</span> //   - 다를 때만, 그리고 이전에 찍은 것과 다른 조합일 때만 한 번 출력한다.
+<span class='ln'>1233</span> //   - 끄려면 RACKSETTING_SHADOW_COMPARE 를 0 으로.
+<span class='ln'>1234</span> #ifndef RACKSETTING_SHADOW_COMPARE
+<span class='ln'>1235</span> #define RACKSETTING_SHADOW_COMPARE		1
+</div><div class='why'><b>설명</b><br>RackSetting_ShadowCompare: 옛 사이트 판정 번호와 새 Locate 번호를 로그만 비교. 동작은 안 바꿈. POSITION_FUNC=1이면 호출 자체가 빠져 있을 수 있음. 관련: Check_Travel_Hoist_Position_State 맨 앞(스위치 0일 때).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1236 ~ 1241</div><div class='src'><span class='ln'>1236</span> #endif
+<span class='ln'>1237</span> 
+<span class='ln'>1238</span> static INT32U Shadow_Total = 0;		// 비교한 횟수
+<span class='ln'>1239</span> static INT32U Shadow_Diff = 0;		// 다르게 나온 횟수
+<span class='ln'>1240</span> 
+<span class='ln'>1241</span> void RackSetting_ShadowCompare(void)
+</div><div class='why'><b>설명</b><br>RackSetting_ShadowCompare: 옛 사이트 판정 번호와 새 Locate 번호를 로그만 비교. 동작은 안 바꿈. POSITION_FUNC=1이면 호출 자체가 빠져 있을 수 있음. 관련: Check_Travel_Hoist_Position_State 맨 앞(스위치 0일 때).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1242 ~ 1247</div><div class='src'><span class='ln'>1242</span> {
+<span class='ln'>1243</span> #if RACKSETTING_SHADOW_COMPARE
+<span class='ln'>1244</span> 	static INT08U last_valid = 0;
+<span class='ln'>1245</span> 	static INT08U last_side, last_old_st, last_new_st, last_old_lv, last_new_lv;
+<span class='ln'>1246</span> 	static INT16U last_old_bay, last_new_bay;
+<span class='ln'>1247</span> 
+</div><div class='why'><b>설명</b><br>RackSetting_ShadowCompare: 옛 사이트 판정 번호와 새 Locate 번호를 로그만 비교. 동작은 안 바꿈. POSITION_FUNC=1이면 호출 자체가 빠져 있을 수 있음. 관련: Check_Travel_Hoist_Position_State 맨 앞(스위치 0일 때).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1248 ~ 1253</div><div class='src'><span class='ln'>1248</span> 	INT08U side;
+<span class='ln'>1249</span> 	INT32S trav_pos, lift_pos;
+<span class='ln'>1250</span> 	INT32S trav_tol, lift_tol;
+<span class='ln'>1251</span> 	INT08U new_st = 0;
+<span class='ln'>1252</span> 	INT16U new_bay = 0;
+<span class='ln'>1253</span> 	INT08U new_lv = 0;
+</div><div class='why'><b>설명</b><br>RackSetting_ShadowCompare: 옛 사이트 판정 번호와 새 Locate 번호를 로그만 비교. 동작은 안 바꿈. POSITION_FUNC=1이면 호출 자체가 빠져 있을 수 있음. 관련: Check_Travel_Hoist_Position_State 맨 앞(스위치 0일 때).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1254 ~ 1259</div><div class='src'><span class='ln'>1254</span> 	INT08U old_st, old_lv;
+<span class='ln'>1255</span> 	INT16U old_bay;
+<span class='ln'>1256</span> 
+<span class='ln'>1257</span> 	if(!Rack.Ready)
+<span class='ln'>1258</span> 		return;
+<span class='ln'>1259</span> 
+</div><div class='why'><b>설명</b><br>RackSetting_ShadowCompare: 옛 사이트 판정 번호와 새 Locate 번호를 로그만 비교. 동작은 안 바꿈. POSITION_FUNC=1이면 호출 자체가 빠져 있을 수 있음. 관련: Check_Travel_Hoist_Position_State 맨 앞(스위치 0일 때).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1260 ~ 1265</div><div class='src'><span class='ln'>1260</span> 	// 이동 중이면 비교하지 않음
+<span class='ln'>1261</span> 	if(m_St.Inv_St[INV_TRAVEL].Status1.MoveFlag || m_St.Inv_St[INV_HOIST].Status1.MoveFlag)
+<span class='ln'>1262</span> 		return;
+<span class='ln'>1263</span> 
+<span class='ln'>1264</span> 	// Site_N 이 쓰는 좌/우 구분과 같은 기준
+<span class='ln'>1265</span> 	if((m_pgmEnv.Move_PosFlag == MOVE_POSITION_FORK1_L) ||
+</div><div class='why'><b>설명</b><br>RackSetting_ShadowCompare: 옛 사이트 판정 번호와 새 Locate 번호를 로그만 비교. 동작은 안 바꿈. POSITION_FUNC=1이면 호출 자체가 빠져 있을 수 있음. 관련: Check_Travel_Hoist_Position_State 맨 앞(스위치 0일 때).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1266 ~ 1271</div><div class='src'><span class='ln'>1266</span> 	   (m_pgmEnv.Move_PosFlag == MOVE_POSITION_FORK2_L) ||
+<span class='ln'>1267</span> 	   (m_pgmEnv.Move_PosFlag == MOVE_POSITION_NONE))
+<span class='ln'>1268</span> 		side = LEFT;
+<span class='ln'>1269</span> 	else
+<span class='ln'>1270</span> 		side = RIGHT;
+<span class='ln'>1271</span> 
+</div><div class='why'><b>설명</b><br>RackSetting_ShadowCompare: 옛 사이트 판정 번호와 새 Locate 번호를 로그만 비교. 동작은 안 바꿈. POSITION_FUNC=1이면 호출 자체가 빠져 있을 수 있음. 관련: Check_Travel_Hoist_Position_State 맨 앞(스위치 0일 때).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1272 ~ 1277</div><div class='src'><span class='ln'>1272</span> 	trav_pos = m_St.Inv_St[INV_TRAVEL].Current_Pos;
+<span class='ln'>1273</span> 	lift_pos = m_St.Inv_St[INV_HOIST].Current_Pos;
+<span class='ln'>1274</span> 
+<span class='ln'>1275</span> 	// 기존 Site_N 과 같이 수동 주행 범위(±200mm) 밖이면 번호를 안 매기므로 비교 제외
+<span class='ln'>1276</span> 	if((trav_pos &lt; (Rack.Bay_Start - 200)) || (trav_pos &gt; (Rack.Bay_End + 200)))
+<span class='ln'>1277</span> 		return;
+</div><div class='why'><b>설명</b><br>RackSetting_ShadowCompare: 옛 사이트 판정 번호와 새 Locate 번호를 로그만 비교. 동작은 안 바꿈. POSITION_FUNC=1이면 호출 자체가 빠져 있을 수 있음. 관련: Check_Travel_Hoist_Position_State 맨 앞(스위치 0일 때).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1278 ~ 1283</div><div class='src'><span class='ln'>1278</span> 
+<span class='ln'>1279</span> 	trav_tol = Check_Available_Trav_InPostion_Tolerance() ? (INT32S)m_ExtSEnv2.TravDrive.InPos_Tolerance : DEF_TRAV_IN_POS_OFFSET;
+<span class='ln'>1280</span> 	lift_tol = Check_Available_Lift_InPostion_Tolerance() ? (INT32S)m_ExtSEnv2.LiftDrive.InPos_Tolerance : DEF_LIFT_IN_POS_OFFSET;
+<span class='ln'>1281</span> 
+<span class='ln'>1282</span> 	if(!RackSetting_Locate(side, trav_pos, lift_pos, trav_tol, lift_tol, &amp;new_st, &amp;new_bay, &amp;new_lv))
+<span class='ln'>1283</span> 		return;
+</div><div class='why'><b>설명</b><br>RackSetting_ShadowCompare: 옛 사이트 판정 번호와 새 Locate 번호를 로그만 비교. 동작은 안 바꿈. POSITION_FUNC=1이면 호출 자체가 빠져 있을 수 있음. 관련: Check_Travel_Hoist_Position_State 맨 앞(스위치 0일 때).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1284 ~ 1289</div><div class='src'><span class='ln'>1284</span> 
+<span class='ln'>1285</span> 	old_st = m_St.PosFork1.St_No;
+<span class='ln'>1286</span> 	old_bay = m_St.PosFork1.Bay_No;
+<span class='ln'>1287</span> 	old_lv = m_St.PosFork1.Level_No;
+<span class='ln'>1288</span> 
+<span class='ln'>1289</span> 	// 스테이션 위에서는 기존 코드가 베이/레벨을 비워 둘 수 있으므로(0) 스테이션 번호만 비교하고,
+</div><div class='why'><b>설명</b><br>RackSetting_ShadowCompare: 옛 사이트 판정 번호와 새 Locate 번호를 로그만 비교. 동작은 안 바꿈. POSITION_FUNC=1이면 호출 자체가 빠져 있을 수 있음. 관련: Check_Travel_Hoist_Position_State 맨 앞(스위치 0일 때).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1290 ~ 1295</div><div class='src'><span class='ln'>1290</span> 	// 스테이션 밖에서는 스테이션 번호 + 베이 + 레벨을 모두 비교한다.
+<span class='ln'>1291</span> 	Shadow_Total++;
+<span class='ln'>1292</span> 	if((old_st == new_st) &amp;&amp; ((old_st != 0) || ((old_bay == new_bay) &amp;&amp; (old_lv == new_lv))))
+<span class='ln'>1293</span> 		return;
+<span class='ln'>1294</span> 
+<span class='ln'>1295</span> 	Shadow_Diff++;
+</div><div class='why'><b>설명</b><br>RackSetting_ShadowCompare: 옛 사이트 판정 번호와 새 Locate 번호를 로그만 비교. 동작은 안 바꿈. POSITION_FUNC=1이면 호출 자체가 빠져 있을 수 있음. 관련: Check_Travel_Hoist_Position_State 맨 앞(스위치 0일 때).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1296 ~ 1301</div><div class='src'><span class='ln'>1296</span> 
+<span class='ln'>1297</span> 	if(last_valid &amp;&amp; (last_side == side) &amp;&amp;
+<span class='ln'>1298</span> 	   (last_old_st == old_st) &amp;&amp; (last_new_st == new_st) &amp;&amp;
+<span class='ln'>1299</span> 	   (last_old_bay == old_bay) &amp;&amp; (last_new_bay == new_bay) &amp;&amp;
+<span class='ln'>1300</span> 	   (last_old_lv == old_lv) &amp;&amp; (last_new_lv == new_lv))
+<span class='ln'>1301</span> 		return;		// 같은 불일치를 반복해서 찍지 않음
+</div><div class='why'><b>설명</b><br>RackSetting_ShadowCompare: 옛 사이트 판정 번호와 새 Locate 번호를 로그만 비교. 동작은 안 바꿈. POSITION_FUNC=1이면 호출 자체가 빠져 있을 수 있음. 관련: Check_Travel_Hoist_Position_State 맨 앞(스위치 0일 때).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1302 ~ 1307</div><div class='src'><span class='ln'>1302</span> 
+<span class='ln'>1303</span> 	last_valid = 1;
+<span class='ln'>1304</span> 	last_side = side;
+<span class='ln'>1305</span> 	last_old_st = old_st;	last_new_st = new_st;
+<span class='ln'>1306</span> 	last_old_bay = old_bay;	last_new_bay = new_bay;
+<span class='ln'>1307</span> 	last_old_lv = old_lv;	last_new_lv = new_lv;
+</div><div class='why'><b>설명</b><br>RackSetting_ShadowCompare: 옛 사이트 판정 번호와 새 Locate 번호를 로그만 비교. 동작은 안 바꿈. POSITION_FUNC=1이면 호출 자체가 빠져 있을 수 있음. 관련: Check_Travel_Hoist_Position_State 맨 앞(스위치 0일 때).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1308 ~ 1313</div><div class='src'><span class='ln'>1308</span> 
+<span class='ln'>1309</span> #if RACKSETTING_LOG
+<span class='ln'>1310</span> 	printf("[RackSetting] SHADOW DIFF side=%d trav=%ld lift=%ld | old St%d Bay%d Lv%d | new St%d Bay%d Lv%d | diff %lu/%lu\r\n",
+<span class='ln'>1311</span> 		side, (long)trav_pos, (long)lift_pos,
+<span class='ln'>1312</span> 		old_st, old_bay, old_lv, new_st, new_bay, new_lv,
+<span class='ln'>1313</span> 		(unsigned long)Shadow_Diff, (unsigned long)Shadow_Total);
+</div><div class='why'><b>설명</b><br>RackSetting_ShadowCompare: 옛 사이트 판정 번호와 새 Locate 번호를 로그만 비교. 동작은 안 바꿈. POSITION_FUNC=1이면 호출 자체가 빠져 있을 수 있음. 관련: Check_Travel_Hoist_Position_State 맨 앞(스위치 0일 때).</div></div><div class='lineblock'><div class='fn-title' style='background:#334155'>줄 1314 ~ 1316</div><div class='src'><span class='ln'>1314</span> #endif
+<span class='ln'>1315</span> #endif
+<span class='ln'>1316</span> }
+</div><div class='why'><b>설명</b><br>RackSetting_ShadowCompare: 옛 사이트 판정 번호와 새 Locate 번호를 로그만 비교. 동작은 안 바꿈. POSITION_FUNC=1이면 호출 자체가 빠져 있을 수 있음. 관련: Check_Travel_Hoist_Position_State 맨 앞(스위치 0일 때).</div></div><h2 id='p5'>5. 나중에 손댈 때 주의할 점</h2><ol class='loose'><li>정렬 목록에는 지금 <b>스테이션 정위치 한 점</b>만 들어 있습니다. 시작~끝(점유)은 <b>칸 막기</b>에만 쓰입니다. 둘을 한 줄로 합치는 설계는 아직 다음 단계입니다.</li><li><code>Ready==0</code>이면 Locate/Step은 실패(0)합니다. 부팅 직후·재설정 중 짧은 순간에 번호가 비는 이유가 될 수 있습니다.</li><li>이름을 바꿀 계획이면 먼저 <code>dev_SRM.h</code> 공개 목록과 GREP으로 호출 위치를 모두 찾으세요.</li><li>정위치 비트·포크 인가·PosSeq는 이 파일 밖에 더 있습니다. 이 해설서 다음 단계로 그쪽을 이어서 쓰면 됩니다.</li><li>롤백 참고 커밋: <code>957de58</code> (위치 판정 스위치 넣기 전 스냅샷 계열).</li></ol><p class='meta'>끝. 인쇄 시 Chrome/Edge → 인쇄 → ‘PDF로 저장’. 여백 기본, 배경 그래픽 켜기를 권장합니다.</p></body></html>

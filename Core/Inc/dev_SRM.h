@@ -74,33 +74,103 @@ INT08U Check_Fork_CenterSensor();
 INT08U Check_Fork_Center_State();
 void Create_Reference_Position();
 
-// RackSetting.c (헤더 파일이 없어서 외부에서 쓰는 함수 선언만 여기에 둠)
-INT08U RackSetting_InitFull(void);										// 부팅, 랙/셀/스테이션/금지랙 설정 변경 후 호출
-INT08U RackSetting_FuncCtrl(INT08U index, INT32S value);				// Vexi Developer 1~10번 [제어] 명령 처리 (1 = 처리함)
-INT08U RackSetting_HasStationBlock(void);								// 스테이션 점유 범위 적용 중인지
-INT08U RackSetting_IsStationCellRow(INT08U row, INT16U bay, INT08U level);	// 스테이션이 차지한 칸인지
-void RackSetting_ShadowCompare(void);										// 기존 번호와 정렬 배열 번호 비교(로그만, 동작 무관)
+//261209_PCE 추가 — RackSetting.c 외부 선언
+INT08U RackSetting_InitFull(void);										//261209_PCE 추가
+INT08U RackSetting_FuncCtrl(INT08U index, INT32S value);				//261209_PCE 추가
+INT08U RackSetting_HasStationBlock(void);								//261209_PCE 추가
+INT08U RackSetting_IsStationCellRow(INT08U row, INT16U bay, INT08U level);	//261209_PCE 추가
 
-// 수동 운전용 (Ctr_Trav_Manual_Pos_RackSetting_REV_PCE / Ctr_Lift_Manual_Pos_RackSetting_REV_PCE 에서 사용)
-//   side : 0 = 좌, 1 = 우 (RackSetting.c 의 LEFT / RIGHT 와 같음)
-//   target_kind 값 : RackSetting.c 의 KIND_* 와 같음
-#define RS_KIND_NONE		(0)		// 수동 시작/끝 위치
-#define RS_KIND_BAY			(1)
-#define RS_KIND_LEVEL		(2)
-#define RS_KIND_STATION		(3)
+//261209_PCE 추가 — RackSetting 판정 API
+#define RS_BLOCK_NONE			(0)		//261209_PCE 추가
+#define RS_BLOCK_PROHIBIT		(1)		//261209_PCE 추가
+#define RS_BLOCK_STATION		(2)		//261209_PCE 추가
+#define RS_FOUT_OK				(0)		//261209_PCE 추가
+#define RS_FOUT_NOT_READY		(1)		//261209_PCE 추가
+#define RS_FOUT_BAD_ARG			(2)		//261209_PCE 추가
+#define RS_FOUT_NOT_INPOS		(3)		//261209_PCE 추가
+#define RS_FOUT_CELL_BLOCKED	(4)		//261209_PCE 추가
+#define RS_FOUT_DIR_FORBIDDEN	(5)		//261209_PCE 추가
+#define RS_FOUT_SENSOR			(6)		//261209_PCE 추가
+#define RS_FOUT_PROHIBIT_CELL	(7)		//261209_PCE 추가
+
+typedef struct
+{
+	INT08U Trav_Left;
+	INT08U Trav_Right;
+	INT08U LiftUp_Left;
+	INT08U LiftDown_Left;
+	INT08U LiftUp_Right;
+	INT08U LiftDown_Right;
+} RackSetting_InPosBits_t;		//261209_PCE 추가
+
+//261209_PCE 추가 — (3) 티칭 점 + 스테이션 FROM/TO 연결 요약
+typedef struct
+{
+	INT08U Ready;				// 1 = 이 슬롯 채움
+	INT08U St_No;				// 1-based
+	INT08U Side;				// 0=좌 1=우
+	INT08U HaveOccupy;			// 1 = FROM/TO 점유 있음
+	INT08U TeachInOccupy;		// 1 = 티칭 정위치 점이 FROM/TO 안
+	INT08U ProhibitOverlap;		// 1 = 점유 칸이 금지랙과 겹침
+	INT32S TeachTrav;			// 티칭 주행 점(mm)
+	INT32S TeachLift;			// 티칭 승강 점(mm)
+	INT32S TravLo, TravHi;		// FROM/TO 주행
+	INT32S LiftLo, LiftHi;		// FROM/TO 승강
+	INT16U OccBayCount;			// 점유가 덮는 베이 개수
+	INT16U OccBayFirst;			// 그중 최소 베이 번호 (없으면 0)
+	INT16U OccBayLast;			// 그중 최대 베이 번호
+	INT16U OccLevelCount;
+	INT08U OccLevelFirst;
+	INT08U OccLevelLast;
+} RackSetting_StLink_t;		//261209_PCE 추가
+
+INT08U RackSetting_GetStationFromTo(INT08U st_no, INT08U* side,
+									INT32S* trav_lo, INT32S* trav_hi,
+									INT32S* lift_lo, INT32S* lift_hi);		//261209_PCE 추가
+INT16U RackSetting_ScanStationBayOccupy(INT08U st_no, INT16U* out_bays, INT16U max_n);		//261209_PCE 추가
+INT16U RackSetting_ScanStationLevelOccupy(INT08U st_no, INT08U* out_levels, INT16U max_n);		//261209_PCE 추가
+INT08U RackSetting_ScanStationProhibitHit(INT08U st_no, INT16U* hit_bay, INT08U* hit_level);		//261209_PCE 추가
+INT08U RackSetting_JudgeCellBlocked(INT08U side, INT16U bay, INT08U level, INT08U* reason);		//261209_PCE 추가
+INT08U RackSetting_GetStationLink(INT08U st_no, RackSetting_StLink_t* out);		//261209_PCE 추가
+INT08U RackSetting_AbsInStationOccupy(INT08U side, INT32S trav_mm, INT32S lift_mm, INT08U* st_no);		//261209_PCE 추가
+INT08U RackSetting_BayCoveredByStation(INT08U side, INT16U bay_no, INT08U* st_no);		//261209_PCE 추가
+INT08U RackSetting_JudgeInPosition(INT08U st_no, INT16U bay_no, INT08U level_no,
+								   INT32S cur_trav, INT32S cur_lift,
+								   INT08U trav_moving, INT08U lift_moving,
+								   const RackSetting_InPosBits_t* prev,
+								   RackSetting_InPosBits_t* out);		//261209_PCE 추가
+INT08U RackSetting_CanForkOut(INT08U dir_left, INT08U lift_is_up,
+							  INT08U work_st_no, INT16U work_bay, INT08U work_level,
+							  const RackSetting_InPosBits_t* inpos,
+							  INT08U forbid_left_at_station,
+							  INT08U* reason_code);		//261209_PCE 추가
+void RackSetting_ApplyInPositionBits(void);		//261209_PCE 추가 — TEST=1 정위치 비트
+void RackSetting_CheckForkOutEnable(void);		//261209_PCE 추가 — TEST=1 포크 인가
+
+//261209_PCE 추가 — 수동 운전용 (TEST_PCE_RACKSETTING=1)
+#define RS_KIND_NONE		(0)		//261209_PCE 추가
+#define RS_KIND_BAY			(1)		//261209_PCE 추가
+#define RS_KIND_LEVEL		(2)		//261209_PCE 추가
+#define RS_KIND_STATION		(3)		//261209_PCE 추가
 INT08U RackSetting_Locate(INT08U side, INT32S cur_bay_pos, INT32S cur_level_pos,
 						  INT32S bay_tol, INT32S level_tol,
-						  INT08U* st_no, INT16U* bay_no, INT08U* level_no);
+						  INT08U* st_no, INT16U* bay_no, INT08U* level_no);		//261209_PCE 추가
 INT08U RackSetting_StepBay(INT08U side, INT08U forward, INT32S cur_bay_pos, INT32S margin,
-						   INT08U level_no, INT32S* target_pos, INT16U* target_id, INT08U* target_kind);
+						   INT08U level_no, INT32S* target_pos, INT16U* target_id, INT08U* target_kind);		//261209_PCE 추가
 INT08U RackSetting_StepLevel(INT08U side, INT08U forward, INT32S cur_level_pos, INT32S offset, INT32S margin,
 							 INT16U bay_no, INT08U has_goods,
-							 INT32S* target_pos, INT08U* target_level, INT08U* target_kind);
+							 INT32S* target_pos, INT08U* target_level, INT08U* target_kind);		//261209_PCE 추가
 
-// 1 = 수동 운전에 사이트별 함수 대신 RackSetting 기반 새 함수를 쓴다 (dev_SRM.c 의 수동 주행/승강 함수 선택부).
-//   0 = 기존 사이트별 함수 그대로 (기본값, 동작 변화 없음)
+//261209_PCE 추가 — 0 = 기존 현장/판정 코드 운용, 1 = RackSetting 신규 경로 운용
+#ifndef TEST_PCE_RACKSETTING
+#define TEST_PCE_RACKSETTING		(1)
+#endif
+//261209_PCE 추가 — 하위 호환 별칭 (수동/위치 모두 TEST_PCE_RACKSETTING 따름)
 #ifndef RACKSETTING_MANUAL_FUNC
-#define RACKSETTING_MANUAL_FUNC		(0)
+#define RACKSETTING_MANUAL_FUNC		(TEST_PCE_RACKSETTING)
+#endif
+#ifndef RACKSETTING_POSITION_FUNC
+#define RACKSETTING_POSITION_FUNC	(TEST_PCE_RACKSETTING)
 #endif
 
 INT08U Check_Fork_Center_Alarm(void);

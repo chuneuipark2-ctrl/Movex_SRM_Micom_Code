@@ -3,6 +3,9 @@
  *
  *  Created on: Dec 2, 2026
  *      Author: hmx2180085
+ *
+ *  //261209_PCE 추가 — 본 모듈 운용은 dev_SRM.h 의 TEST_PCE_RACKSETTING=1 일 때만
+ *  (0 이면 기존 현장/판정 코드 경로, 본 파일 호출 배선은 컴파일에서 빠지거나 호출 안 함)
  */
 
 
@@ -16,6 +19,7 @@
 #include "alarm.h"			// getCalcTimer1ms
 #include "upgrade.h"		// checkFusingString
 #include "FlashSST26.h"		// ExtFlash_ReadData / ExtFlash_WriteData
+#include "error_code.h"		//261209_PCE 추가 — FOUT_IMPOSSIBLE_REASON_*
 
 
 // 이 파일의 로그(printf, UART4 = MCU 디버그 포트) 켜기/끄기. 1 = 켬, 0 = 끔
@@ -64,7 +68,7 @@ typedef struct
 	INT16U ID;         //BAY/LEVEL: 1-based Station: St_No (1-based)
 	INT08U KIND;		// KIND_BAY / KIND_LEVEL / KIND_STATION 중 하나
 	INT08U SIDE;		// LEFT(0) / RIGHT(1)
-} RS_Node_t;
+} Rack_Setting_Information;
 
 typedef struct
 {
@@ -78,10 +82,10 @@ typedef struct
 	INT32S Bay_Start, Bay_End;				// 수동 주행 시작/끝 X 위치(mm) (TravDrive.ManualDrive)
 	INT32S Level_Start, Level_End;			// 수동 승강 시작/끝 Y 위치(mm) (LiftDrive.ManualDrive)
 	// 오름차순 정렬 파트
-	RS_Node_t Alignment_Bay[2][MAX_BAY_NODE];		// [LEFT/RIGHT] 베이+스테이션 X 정렬본 (중복 제거 안 함)
-	RS_Node_t Alignment_Level[2][MAX_LEVEL_NODE];	// [LEFT/RIGHT] 레벨+스테이션 Y 정렬본 (중복 제거 안 함)
-	INT16U BayNode_Count[2];				// [LEFT/RIGHT] Alignment_Bay 에 들어있는 유효 노드 수
-	INT16U LevelNode_Count[2];				// [LEFT/RIGHT] Alignment_Level 에 들어있는 유효 노드 수
+	Rack_Setting_Information Alignment_Bay[2][MAX_BAY_NODE];		// [LEFT/RIGHT] 베이+스테이션 X 정렬본 (중복 제거 안 함)
+	Rack_Setting_Information Alignment_Level[2][MAX_LEVEL_NODE];	// [LEFT/RIGHT] 레벨+스테이션 Y 정렬본 (중복 제거 안 함)
+	INT16U Alignment_Bay_Point_Count[2];				// [LEFT/RIGHT] Alignment_Bay 에 들어있는 유효 지점(Point) 수
+	INT16U Alignment_Level_Point_Count[2];				// [LEFT/RIGHT] Alignment_Level 에 들어있는 유효 지점(Point) 수
 
 	INT08U Ready;							// 1 = 정렬본 생성 완료, 0 = 미완료 또는 재생성 중
 } RackSetting_t;
@@ -93,15 +97,37 @@ static RackSetting_t Rack;		// 이 모듈의 전체 데이터 (외부 비공개,
 /// 구조체 복사 데이터 재가공
 ///---------------------------------------------
 
-//같은 Position일 경우 기존항목뒤로 밀어넣음
-static INT08U Insert_Function(RS_Node_t* a, INT16U* cnt, INT16U max, RS_Node_t n)
+
+//Input 인자: ( Rack.Alignment_Bay[s], &Rack.Alignment_Bay_Point_Count[s], Max_Bay_Node, n(새로넣을 점))
+//오름차순 정렬 전용 함수
+static INT08U Ascending_sort_function(Rack_Setting_Information* a, INT16U* cnt, INT16U max, Rack_Setting_Information n)
 {
 	INT16U i;
 
+	//프로토콜에 정의된 카운트 숫자와 같거나 이보다 클때 에러 발생
 	if(*cnt >= max)
 		return ERR_OVERFLOW;
 
 	i = *cnt;
+
+	/*
+	 * 메모리 어딘가
+┌─────────────────────────────┐
+│ Alignment_Bay[s][0]         │ ◄── a 가 여기(배열 시작)를 가리킴
+│ Alignment_Bay[s][1]         │
+│ Alignment_Bay[s][2]         │
+│ ...                         │
+└─────────────────────────────┘
+┌─────────────────────────────┐
+│ BayNode_Count[s]  =  3      │ ◄── cnt 가 여기(개수 변수)를 가리킴
+└─────────────────────────────┘
+        ▲
+        │  호출할 때 & 를 붙인 이유:
+        │  함수 안에서 (*cnt)++ 로
+        │  "바깥에 있는 개수"를 직접 1 늘리려고
+	 * */
+
+
 	while((i>0 && (a[i-1].POSITION > n.POSITION)))
 	{
 		a[i] = a[i-1];
@@ -113,22 +139,24 @@ static INT08U Insert_Function(RS_Node_t* a, INT16U* cnt, INT16U max, RS_Node_t n
 	return OK;
 }
 
-static INT08U RackSetting_Load(void)
+
+// Vexi 데이터 COPY 함수
+static INT08U VEXI_Copy_RackSetting_Load(void)
 {
 	INT16U i;
 
 	Rack.Ready = 0;
 
 	//사전 config 검사
-	if(!Check_RackEnv_Config())
+	if(!Check_RackEnv_Config()) //랙 베이 카운트 레벨 카운트 값이 0보다 큰지 검사
 	{
 		return ERR_CONFIG;
 	}
-	if(!Check_CellEnv_Config())
+	if(!Check_CellEnv_Config()) // RackEnv_config와 동일
 	{
 		return ERR_CONFIG;
 	}
-	if(!Check_StationEnv_Config())
+	if(!Check_StationEnv_Config()) //토탈 사용 station이 0보다 큰지 검사
 	{
 		return ERR_CONFIG;
 	}
@@ -170,33 +198,34 @@ static INT08U RackSetting_Load(void)
 
 	memcpy(Rack.st, m_ExtSEnv1.StationEnv.StationSet, sizeof(StationSet_t)* Rack.Station_Count);
 
-	Rack.Bay_Start = m_ExtSEnv2.TravDrive.ManualDrive.StartPos;
-	Rack.Bay_End = m_ExtSEnv2.TravDrive.ManualDrive.EndPos;
-	Rack.Level_Start = m_ExtSEnv2.LiftDrive.ManualDrive.StartPos;
-	Rack.Level_End = m_ExtSEnv2.LiftDrive.ManualDrive.EndPos;
+	Rack.Bay_Start = m_ExtSEnv2.TravDrive.ManualDrive.StartPos; //수동운전 시작 주행 범위
+	Rack.Bay_End = m_ExtSEnv2.TravDrive.ManualDrive.EndPos; // 수동운전 종료 주행 범위
+	Rack.Level_Start = m_ExtSEnv2.LiftDrive.ManualDrive.StartPos; // 수동운전 시작 승강 범위
+	Rack.Level_End = m_ExtSEnv2.LiftDrive.ManualDrive.EndPos; // 수동운전 종료 승강 범위
 
 	return OK;
 }
 
-static INT08U RackSetting_Build(void)
+// 중복 허용 오름차순 함수
+static INT08U Ascending_Sort_Allowing_Duplicates_Function(void)
 {
 	INT16U i;
 	INT08U s, r;
-	RS_Node_t n;
+	Rack_Setting_Information n;
 
 	Rack.Ready = 0;
-	memset(Rack.BayNode_Count, 0, sizeof(Rack.BayNode_Count));
-	memset(Rack.LevelNode_Count, 0, sizeof(Rack.LevelNode_Count));
+	memset(Rack.Alignment_Bay_Point_Count, 0, sizeof(Rack.Alignment_Bay_Point_Count));
+	memset(Rack.Alignment_Level_Point_Count, 0, sizeof(Rack.Alignment_Level_Point_Count));
 
 	for(s=LEFT; s<=RIGHT; s++)
 	{
 		for(i=0; i<Rack.Bay_Count; i++)
 		{
 			n.POSITION = Rack.Bay_Position[s][i];
-			n.ID = i+1;
+			n.ID = i+1; //배열 번호
 			n.KIND = KIND_BAY;
 			n.SIDE = s;
-			r = Insert_Function(Rack.Alignment_Bay[s], &Rack.BayNode_Count[s], MAX_BAY_NODE, n);
+			r = Ascending_sort_function(Rack.Alignment_Bay[s], &Rack.Alignment_Bay_Point_Count[s], MAX_BAY_NODE, n);
 			if(r)
 				return r;
 		}
@@ -206,7 +235,7 @@ static INT08U RackSetting_Build(void)
 			n.ID = i+1;
 			n.KIND = KIND_LEVEL;
 			n.SIDE = s;
-			r = Insert_Function(Rack.Alignment_Level[s], &Rack.LevelNode_Count[s], MAX_LEVEL_NODE, n);
+			r = Ascending_sort_function(Rack.Alignment_Level[s], &Rack.Alignment_Level_Point_Count[s], MAX_LEVEL_NODE, n);
 			if(r)
 				return r;
 		}
@@ -220,12 +249,12 @@ static INT08U RackSetting_Build(void)
 		n.SIDE = s;
 
 		n.POSITION = Rack.st[i].InPosition.TravPos;
-		r = Insert_Function(Rack.Alignment_Bay[s], &Rack.BayNode_Count[s], MAX_BAY_NODE, n);
+		r = Ascending_sort_function(Rack.Alignment_Bay[s], &Rack.Alignment_Bay_Point_Count[s], MAX_BAY_NODE, n);
 		if(r)
 			return r;
 
 		n.POSITION = Rack.st[i].InPosition.LiftPos;
-		r = Insert_Function(Rack.Alignment_Level[s], &Rack.LevelNode_Count[s], MAX_LEVEL_NODE, n);
+		r = Ascending_sort_function(Rack.Alignment_Level[s], &Rack.Alignment_Level_Point_Count[s], MAX_LEVEL_NODE, n);
 		if(r)
 			return r;
 	}
@@ -237,34 +266,36 @@ static INT08U RackSetting_Build(void)
 
 INT08U RackSetting_Init(void) //부팅 0x95, 0x99 수신후 호출
 {
-	INT08U r = RackSetting_Load();
+	INT08U r = VEXI_Copy_RackSetting_Load();
 	if(r)
 		return r;
-	return RackSetting_Build();
+	return Ascending_Sort_Allowing_Duplicates_Function();
 }
 
+// Rack 세팅 준비 여부
 INT08U RackSetting_Isready(void)
 {
 	return Rack.Ready;
 }
 
-INT16U RackSetting_GetBayNodeCount(INT08U side)
+// R
+INT16U RackSetting_GetBayPointCount(INT08U side)
 {
-	return Rack.BayNode_Count[side & 1];
+	return Rack.Alignment_Bay_Point_Count[side & 1];
 }
 
-INT16U RackSetting_GetLevelNodeCount(INT08U side)
+INT16U RackSetting_GetLevelPointCount(INT08U side)
 {
-	return Rack.LevelNode_Count[side & 1];
+	return Rack.Alignment_Level_Point_Count[side & 1];
 }
 
 //정렬 노드 검사 범위밖이면 0반환하고 에러
 
-INT08U RackSetting_GetBayNode(INT08U side, INT16U idx, INT32S* pos, INT16U* id, INT08U* kind)
+INT08U RackSetting_GetBayPoint(INT08U side, INT16U idx, INT32S* pos, INT16U* id, INT08U* kind)
 {
 	side &= 1;
 
-	if(idx >= Rack.BayNode_Count[side])
+	if(idx >= Rack.Alignment_Bay_Point_Count[side])
 		return 0;
 	*pos = Rack.Alignment_Bay[side][idx].POSITION;
 	*id = Rack.Alignment_Bay[side][idx].ID;
@@ -273,11 +304,11 @@ INT08U RackSetting_GetBayNode(INT08U side, INT16U idx, INT32S* pos, INT16U* id, 
 	return 1;
 }
 
-INT08U RackSetting_GetLevelNode(INT08U side, INT16U idx, INT32S* pos, INT16U* id, INT08U* kind)
+INT08U RackSetting_GetLevelPoint(INT08U side, INT16U idx, INT32S* pos, INT16U* id, INT08U* kind)
 {
 	side &= 1;
 
-	if(idx >= Rack.LevelNode_Count[side])
+	if(idx >= Rack.Alignment_Level_Point_Count[side])
 		return 0;
 	*pos = Rack.Alignment_Level[side][idx].POSITION;
 	*id = Rack.Alignment_Level[side][idx].ID;
@@ -297,13 +328,13 @@ typedef struct
 	INT08U Prohibit_Count;                               //금지랙 갯수(ProhibitRack.Count)
 	InhibitRackSet_t Prohibit[MAX_INH_RACK_COUNT];       //Vexi 금지랙 복사본(Row_Apply / Bay_No / Lv_No
 	INT08U Ready;                                        // 1= 복사완료
-} RackExt_t;
+} ProhibitRackExt_t;
 
-static RackExt_t RackExt;
+static ProhibitRackExt_t RackExt;
 
 // 금지랙과 포크종류 복사
 
-static INT08U RackSetting_LoadExt(void)
+static INT08U VEXI_Copy_ProhibitRackSetting_LoadExt(void)
 {
 	RackExt.Ready = 0;
 
@@ -320,6 +351,7 @@ static INT08U RackSetting_LoadExt(void)
 	return OK;
 }
 
+
 //외부 호출: 기존 RackSetting_Init() 대신 이 함수를 호출(부팅, 0x95, 0x99 금지랙 수신 후)
 
 INT08U RackSetting_InitAll(void)
@@ -332,17 +364,17 @@ INT08U RackSetting_InitAll(void)
 	if(r)
 		return r;
 
-	return RackSetting_LoadExt();
+	return VEXI_Copy_ProhibitRackSetting_LoadExt();
 }
 
-//두 위치간 거리
+//두 위치간 거리 [부호 삭제]
 static INT32S Abs_Diff(INT32S a, INT32S b)
 {
 	return (a>b) ? (a-b) : (b-a);
 }
 
 //Kind(베이 또는 레벨) 노드 중 Position과 가장 가까운 노드 표기, 거리가 같으면 위치가 작은 쪽, 없으면 0
-static INT16U Nearest_ID(const RS_Node_t* a, INT16U cnt, INT32S pos, INT08U kind)
+static INT16U Nearest_ID(const Rack_Setting_Information* a, INT16U cnt, INT32S cur_pos, INT08U kind)
 {
 	INT16U i;
 	INT16U id = 0;
@@ -354,7 +386,7 @@ static INT16U Nearest_ID(const RS_Node_t* a, INT16U cnt, INT32S pos, INT08U kind
 		if(a[i].KIND != kind)
 			continue;
 
-		d=Abs_Diff(a[i].POSITION, pos);
+		d=Abs_Diff(a[i].POSITION, cur_pos);
 		if(d < dmin)
 		{
 			dmin = d;
@@ -371,11 +403,16 @@ static INT16U Nearest_ID(const RS_Node_t* a, INT16U cnt, INT32S pos, INT08U kind
 
 static INT08U Is_Station_Blocked(INT08U side, INT16U bay, INT08U level);	// 파일 맨 아래에 정의 (스테이션 점유 범위)
 
-static INT08U Is_Prohibited(INT08U side, INT16U bay, INT08U level)
+// Vexi 금지랙만 (스테이션 FROM/TO 점유는 포함하지 않음) — 1번 스캔에서 독립 검사용
+static INT08U Is_ProhibitRackOnly(INT08U side, INT16U bay, INT08U level)
 {
 	INT08U i;
 	INT08U cell_row;
 	INT08U row;
+
+	if(!RackExt.Ready)
+		return 0;
+
 	cell_row = (side == LEFT) ? 1 : ((RackExt.Fork_Type == FORK_TYPE_SINGLE_DEEP) ? 2 : 4);
 	for(i=0; i<RackExt.Prohibit_Count; i++)
 	{
@@ -417,6 +454,13 @@ static INT08U Is_Prohibited(INT08U side, INT16U bay, INT08U level)
 			}
 		}
 	}
+	return 0;
+}
+
+static INT08U Is_Prohibited(INT08U side, INT16U bay, INT08U level)
+{
+	if(Is_ProhibitRackOnly(side, bay, level))
+		return 1;
 	return Is_Station_Blocked(side, bay, level);	// Vexi 금지랙에 없으면 스테이션이 차지한 칸인지 추가 검사
 }
 // 현재 위치 판정
@@ -437,8 +481,8 @@ INT08U RackSetting_Locate(INT08U side, INT32S cur_bay_pos, INT32S cur_level_pos,
 	if(!Rack.Ready)
 		return 0;
 	side &= 1;
-	*bay_no = Nearest_ID(Rack.Alignment_Bay[side], Rack.BayNode_Count[side], cur_bay_pos, KIND_BAY);
-	*level_no = (INT08U)Nearest_ID(Rack.Alignment_Level[side], Rack.LevelNode_Count[side], cur_level_pos, KIND_LEVEL);
+	*bay_no = Nearest_ID(Rack.Alignment_Bay[side], Rack.Alignment_Bay_Point_Count[side], cur_bay_pos, KIND_BAY);
+	*level_no = (INT08U)Nearest_ID(Rack.Alignment_Level[side], Rack.Alignment_Level_Point_Count[side], cur_level_pos, KIND_LEVEL);
 	for(i=0; i<Rack.Station_Count; i++)
 	{
 		if(((Rack.st[i].ForkDepth < 0) ? LEFT : RIGHT) != side)
@@ -498,7 +542,7 @@ INT08U RackSetting_StepBay(INT08U side, INT08U forward, INT32S cur_bay_pos, INT3
 {
 	INT16U i;
 	INT16U n;
-	const RS_Node_t* a;
+	const Rack_Setting_Information* a;
 	INT08U found = 0;
 	INT32S best_pos = 0;
 	INT16U best_id = 0;
@@ -508,7 +552,7 @@ INT08U RackSetting_StepBay(INT08U side, INT08U forward, INT32S cur_bay_pos, INT3
 		return 0;
 	side &= 1;
 	a = Rack.Alignment_Bay[side];
-	n = Rack.BayNode_Count[side];
+	n = Rack.Alignment_Bay_Point_Count[side];
 	for(i=0; i<n; i++)
 	{
 		if((a[i].KIND != KIND_BAY) && (a[i].KIND != KIND_STATION))
@@ -550,7 +594,7 @@ INT08U RackSetting_StepLevel(INT08U side, INT08U forward, INT32S cur_level_pos, 
 {
 	INT16U i;
 	INT16U n;
-	const RS_Node_t* a;
+	const Rack_Setting_Information* a;
 	INT08U found = 0;
 	INT32S best_pos = 0;
 	INT16U best_id = 0;
@@ -560,7 +604,7 @@ INT08U RackSetting_StepLevel(INT08U side, INT08U forward, INT32S cur_level_pos, 
 		return 0;
 	side &= 1;
 	a = Rack.Alignment_Level[side];
-	n = Rack.LevelNode_Count[side];
+	n = Rack.Alignment_Level_Point_Count[side];
 	for(i=0; i<n; i++)
 	{
 		if(a[i].KIND == KIND_STATION)
@@ -687,6 +731,11 @@ static SdimRange_t SdimRange[MAX_STATION_COUNT];	// Sdim + Vexi 스테이션 좌
 static INT08U Sdim_Mode;							// 0 = 편집 안 함, 1~50 = 편집 중인 스테이션 번호
 static INT32U Sdim_Timer;							// 마지막 입력 시각 (자동 종료용)
 static INT08U Sdim_Axis = SDIM_AXIS_NONE;			// 5번 칸으로 받은 축 (미기입 = SDIM_AXIS_NONE)
+
+// (3) 티칭 점 ↔ 스테이션 FROM/TO 연결 뷰 (저장 합치기 아님, Init/Sdim 갱신 때 다시 만듦)
+static RackSetting_StLink_t StLink[MAX_STATION_COUNT];
+static INT08U StLink_Ready;
+static void LinkView_Rebuild(void);
 static INT32S Sdim_Start;							// 6번 칸으로 받은 시작 위치 (유효할 때만 Sdim_StartSet = 1)
 static INT08U Sdim_StartSet;
 
@@ -813,6 +862,122 @@ static void Sdim_BuildRange(void)
 #endif
 
 	}
+
+	LinkView_Rebuild();		// (3) 티칭점·FROM/TO·금지 겹침을 한 뷰로 묶음 (원본 배열/Sdim 은 그대로)
+}
+
+// (3) 정렬 티칭 점 + 스테이션 FROM/TO + 금지랙을 "연결 요약"으로만 묶는다.
+//   - Alignment / Sdim / Prohibit 저장 형식은 바꾸지 않음 (이중 입력을 강제로 한 표로 합치지 않음)
+//   - St5 FROM/TO 가 Bay3~5 를 덮는지, 티칭점이 구간 안인지, 금지와 겹치는지만 미리 계산
+static void LinkView_Rebuild(void)
+{
+	INT08U i;
+	INT16U b, lv;
+	INT16U bay_cnt, bay_first, bay_last;
+	INT16U lv_cnt;
+	INT08U lv_first, lv_last;
+	INT08U side;
+	INT08U hit_pro;
+
+	memset(StLink, 0, sizeof(StLink));
+	StLink_Ready = 0;
+
+	if(!Rack.Ready)
+		return;
+
+	for(i=0; i<Rack.Station_Count; i++)
+	{
+		StLink[i].St_No = (INT08U)(i + 1);
+		side = (Rack.st[i].ForkDepth < 0) ? LEFT : RIGHT;
+		StLink[i].Side = side;
+		StLink[i].TeachTrav = Rack.st[i].InPosition.TravPos;
+		StLink[i].TeachLift = Rack.st[i].InPosition.LiftPos;
+		StLink[i].Ready = 1;
+
+		if(!SdimRange[i].Valid)
+			continue;
+
+		StLink[i].HaveOccupy = 1;
+		StLink[i].TravLo = SdimRange[i].TravStart;
+		StLink[i].TravHi = SdimRange[i].TravEnd;
+		StLink[i].LiftLo = SdimRange[i].LiftStart;
+		StLink[i].LiftHi = SdimRange[i].LiftEnd;
+
+		if((StLink[i].TeachTrav >= StLink[i].TravLo) && (StLink[i].TeachTrav <= StLink[i].TravHi) &&
+		   (StLink[i].TeachLift >= StLink[i].LiftLo) && (StLink[i].TeachLift <= StLink[i].LiftHi))
+			StLink[i].TeachInOccupy = 1;
+
+		bay_cnt = 0;
+		bay_first = 0;
+		bay_last = 0;
+		for(b=1; b<=Rack.Bay_Count; b++)
+		{
+			if(Bay_Cell_Relation(side, b, StLink[i].TravLo, StLink[i].TravHi) != 1)
+				continue;
+			if(bay_cnt == 0)
+				bay_first = b;
+			bay_last = b;
+			bay_cnt++;
+		}
+		StLink[i].OccBayCount = bay_cnt;
+		StLink[i].OccBayFirst = bay_first;
+		StLink[i].OccBayLast = bay_last;
+
+		lv_cnt = 0;
+		lv_first = 0;
+		lv_last = 0;
+		for(lv=1; lv<=Rack.Level_Count; lv++)
+		{
+			if(Level_Cell_Relation(side, lv, StLink[i].LiftLo, StLink[i].LiftHi) != 1)
+				continue;
+			if(lv_cnt == 0)
+				lv_first = (INT08U)lv;
+			lv_last = (INT08U)lv;
+			lv_cnt++;
+		}
+		StLink[i].OccLevelCount = lv_cnt;
+		StLink[i].OccLevelFirst = lv_first;
+		StLink[i].OccLevelLast = lv_last;
+
+		hit_pro = 0;
+		if(RackExt.Ready && (bay_cnt > 0) && (lv_cnt > 0))
+		{
+			for(b=bay_first; (b <= bay_last) && !hit_pro; b++)
+			{
+				if(Bay_Cell_Relation(side, b, StLink[i].TravLo, StLink[i].TravHi) != 1)
+					continue;
+				for(lv=lv_first; lv<=lv_last; lv++)
+				{
+					if(Level_Cell_Relation(side, lv, StLink[i].LiftLo, StLink[i].LiftHi) != 1)
+						continue;
+					if(Is_ProhibitRackOnly(side, b, (INT08U)lv))
+					{
+						hit_pro = 1;
+						break;
+					}
+				}
+			}
+		}
+		StLink[i].ProhibitOverlap = hit_pro;
+
+#if RACKSETTING_LOG
+		if(!StLink[i].TeachInOccupy)
+		{
+			printf("[RackSetting] LINK St%d teach (%ld,%ld) outside occupy %ld~%ld / %ld~%ld\r\n",
+				i + 1, (long)StLink[i].TeachTrav, (long)StLink[i].TeachLift,
+				(long)StLink[i].TravLo, (long)StLink[i].TravHi,
+				(long)StLink[i].LiftLo, (long)StLink[i].LiftHi);
+		}
+		if(hit_pro)
+		{
+			printf("[RackSetting] LINK St%d occupy overlaps Prohibit (Bay%u~%u Lv%u~%u)\r\n",
+				i + 1, (unsigned)bay_first, (unsigned)bay_last,
+				(unsigned)lv_first, (unsigned)lv_last);
+		}
+#endif
+	}
+
+	StLink_Ready = 1;
 }
 
 // 이 칸(side, 베이번호, 레벨번호)이 스테이션이 차지한 칸인지 (Is_Prohibited 에서 호출)
@@ -902,106 +1067,6 @@ static void Sdim_Save(void)
 	Sdim_BuildRange();
 }
 
-///---------------------------------------------
-/// 시험(SIM) 환경 : DEBUG 창에 값을 못 쓰는 상황에서, 값을 쓴 것처럼 점유 값을 코드 표로 넣는다
-///---------------------------------------------
-//   RACKSETTING_SIM_FOOTPRINT = 1 이고 프로젝트 번호가 A00002(MOVEX_RND, 청라 쇼룸)일 때만 동작한다.
-//   - 플래시에 저장된 점유 값은 무시하고 아래 표 값만 쓴다 (표에 없는 스테이션은 점유 없음).
-//   - 플래시에는 아무것도 쓰지 않는다 (표 값이 저장되지 않게 DEBUG 창 점유 입력은 막는다).
-//   - 끄려면 0 으로. 다른 프로젝트에서는 1 이어도 동작하지 않는다.
-#ifndef RACKSETTING_SIM_FOOTPRINT
-#define RACKSETTING_SIM_FOOTPRINT		1
-#endif
-
-#if RACKSETTING_SIM_FOOTPRINT
-typedef struct
-{
-	INT08U St;			// 스테이션 번호 (1-based)
-	INT08U Side;		// 기대하는 쪽 (LEFT / RIGHT). Vexi 포크 부호와 다르면 경고 로그 (값은 바꾸지 않음)
-	INT32S TravStart, TravEnd;	// 주행 점유 구간(mm)
-	INT32S LiftStart, LiftEnd;	// 승강 점유 구간(mm)
-} SimFootprint_t;
-
-// 청라 쇼룸 (A00002) : 스테이션 정위치 +- 300mm
-//   St1 : 좌측, 주행 1000 / 승강 1000 (1베이와 겹치지 않음)
-//   St2 : 좌측, 랙 맨 끝 쪽 주행 약 26700  (승강 값은 확인 전이라 St1 과 같은 1000 으로 가정)
-//   St3 : 우측, St2 와 같은 위치
-static const SimFootprint_t SimTbl[] =
-{
-	{ 1, LEFT,  1000 - 300,  1000 + 300, 1000 - 300, 1000 + 300 },
-	{ 2, LEFT,  26700 - 300, 26700 + 300, 1000 - 300, 1000 + 300 },
-	{ 3, RIGHT, 26700 - 300, 26700 + 300, 1000 - 300, 1000 + 300 },
-};
-
-static INT08U Sim_Active = 0;		// 1 = 시험 점유 값 적용 중
-
-static void Sim_Apply(void)
-{
-	INT08U k, n;
-	INT08U side;
-
-	Sim_Active = 0;
-	if(checkFusingString((INT08U*)m_ExtSEnv.mDevice.ProjectID.ProjectNo, (INT08U*)MOVEX_RND, 6) != 0)
-		return;		// A00002 가 아니면 동작 안 함
-	if(!Rack.Ready)
-		return;
-
-	Sim_Active = 1;
-	memset(Sdim, 0, sizeof(Sdim));		// 플래시 값은 무시
-	for(k=0; k<(sizeof(SimTbl)/sizeof(SimTbl[0])); k++)
-	{
-		n = SimTbl[k].St;
-		if((n == 0) || (n > Rack.Station_Count) || (Rack.st[n - 1].Type == STATION_NOT_USE))
-		{
-#if RACKSETTING_LOG
-			printf("[RackSetting] SIM: St%d is not a Vexi station. Skipped.\r\n", n);
-#endif
-			continue;
-		}
-		Sdim[n - 1].TravStart = SimTbl[k].TravStart;
-		Sdim[n - 1].TravEnd = SimTbl[k].TravEnd;
-		Sdim[n - 1].LiftStart = SimTbl[k].LiftStart;
-		Sdim[n - 1].LiftEnd = SimTbl[k].LiftEnd;
-		side = (Rack.st[n - 1].ForkDepth < 0) ? LEFT : RIGHT;
-#if RACKSETTING_LOG
-		printf("[RackSetting] SIM: St%d trav %ld~%ld lift %ld~%ld applied. Vexi side=%s\r\n", n,
-			(long)SimTbl[k].TravStart, (long)SimTbl[k].TravEnd, (long)SimTbl[k].LiftStart, (long)SimTbl[k].LiftEnd,
-			(side == LEFT) ? "Left" : "Right");
-		if(side != SimTbl[k].Side)
-			printf("[RackSetting] SIM: WARNING St%d expected %s but Vexi fork sign says %s.\r\n", n,
-				(SimTbl[k].Side == LEFT) ? "Left" : "Right", (side == LEFT) ? "Left" : "Right");
-#endif
-	}
-}
-
-// 점유 값 적용 후 막힌 칸 개수를 한 번 출력 (좌/우)
-static void Sim_Report(void)
-{
-#if RACKSETTING_LOG
-	INT16U b, l;
-	INT16U cnt[2];
-	INT08U s;
-
-	if(!Sim_Active || !Rack.Ready)
-		return;
-	for(s=LEFT; s<=RIGHT; s++)
-	{
-		cnt[s] = 0;
-		for(b=1; b<=Rack.Bay_Count; b++)
-		{
-			for(l=1; l<=Rack.Level_Count; l++)
-			{
-				if(Is_Station_Blocked(s, b, (INT08U)l))
-					cnt[s]++;
-			}
-		}
-	}
-	printf("[RackSetting] SIM: blocked cells Left=%u Right=%u (bay %u x level %u)\r\n",
-		(unsigned)cnt[LEFT], (unsigned)cnt[RIGHT], (unsigned)Rack.Bay_Count, (unsigned)Rack.Level_Count);
-#endif
-}
-#endif
-
 // 외부 호출: RackSetting_InitAll() 대신 이 함수를 호출 (부팅, 0x95, 0x99 수신 후)
 //   Vexi 복사본을 다시 만든 뒤 저장된 점유 값을 읽어 점유 구간을 다시 계산한다.
 //   반환값은 RackSetting_InitAll() 결과 (점유 값 읽기 실패는 반환값에 영향 없음, 점유 없음으로 동작)
@@ -1013,13 +1078,7 @@ INT08U RackSetting_InitFull(void)
 	r = RackSetting_InitAll();
 
 	Sdim_LoadFlash();
-#if RACKSETTING_SIM_FOOTPRINT
-	Sim_Apply();		// A00002 시험 : 플래시 값 대신 코드 표 값을 적용
-#endif
 	Sdim_BuildRange();
-#if RACKSETTING_SIM_FOOTPRINT
-	Sim_Report();
-#endif
 	return r;
 }
 
@@ -1051,17 +1110,6 @@ INT08U RackSetting_FuncCtrl(INT08U index, INT32S value)
 		{
 			if(!Sdim_Gate())
 				return 0;
-
-#if RACKSETTING_SIM_FOOTPRINT
-			if(Sim_Active)
-			{
-				// 시험 값이 플래시에 저장되지 않도록 DEBUG 창 점유 입력은 막는다
-#if RACKSETTING_LOG
-				printf("[RackSetting] SIM mode: DEBUG footprint input disabled.\r\n");
-#endif
-				return 1;
-			}
-#endif
 
 			n = (INT08U)(value - SDIM_CODE_SELECT);
 			if((n > m_ExtSEnv1.StationEnv.TotalUseCnt) ||
@@ -1328,96 +1376,895 @@ INT08U RackSetting_IsStationCellRow(INT08U row, INT16U bay, INT08U level)
 	return Is_Station_Blocked((row >= first_right_row) ? RIGHT : LEFT, bay, level);
 }
 
+/// (1)(2)(3)(4) 판정 API — RackSetting.c 만 구현, dev_SRM 호출 배선은 보류
+///   1 = 스테이션 FROM/TO · 금지랙 스캔 → 막힘/에러 판정
+///   2 = 정위치 비트 (옛 Check_Travel_Hoist_Position_State 와 동일 식, m_St 미기록)
+///   3 = 티칭 점 배열 ↔ FROM/TO 연결 뷰 (저장 합치기 아님, LinkView)
+///   4 = 포크 진출 (싱글/더블·상/하 공통 + 막힘 스캔). DST/화물 센서는 여기 없음
 ///---------------------------------------------
-/// 비교 전용 (동작에 쓰지 않음)
-///---------------------------------------------
 
-// 기존 사이트 함수(Site_N)가 계산한 PosFork1 번호와, 정렬 배열로 계산한 번호를 비교만 한다.
-//   - 크레인 동작에 쓰는 값은 건드리지 않는다(읽기만 하고, 결과는 로그/카운터로만 남김).
-//   - 주행/승강이 멈춰 있을 때(정위치 판정 구간)만 비교한다. 이동 중에는 두 방식의 창 크기가 달라 항상 다르게 나온다.
-//   - 호출 위치: Check_Travel_Hoist_Position_State() 맨 앞(Bay/Level 을 0으로 만들기 전 = 기존 계산 결과 그대로)
-//   - 다를 때만, 그리고 이전에 찍은 것과 다른 조합일 때만 한 번 출력한다.
-//   - 끄려면 RACKSETTING_SHADOW_COMPARE 를 0 으로.
-#ifndef RACKSETTING_SHADOW_COMPARE
-#define RACKSETTING_SHADOW_COMPARE		1
-#endif
+// (RS_BLOCK_* / RS_FOUT_* / RackSetting_InPosBits_t 는 dev_SRM.h)
 
-static INT32U Shadow_Total = 0;		// 비교한 횟수
-static INT32U Shadow_Diff = 0;		// 다르게 나온 횟수
-
-void RackSetting_ShadowCompare(void)
+// 이 칸을 점유 FROM/TO 로 덮는 스테이션 번호 (없으면 0)
+static INT08U Station_Owning_Cell(INT08U side, INT16U bay, INT08U level)
 {
-#if RACKSETTING_SHADOW_COMPARE
-	static INT08U last_valid = 0;
-	static INT08U last_side, last_old_st, last_new_st, last_old_lv, last_new_lv;
-	static INT16U last_old_bay, last_new_bay;
-
-	INT08U side;
-	INT32S trav_pos, lift_pos;
-	INT32S trav_tol, lift_tol;
-	INT08U new_st = 0;
-	INT16U new_bay = 0;
-	INT08U new_lv = 0;
-	INT08U old_st, old_lv;
-	INT16U old_bay;
+	INT08U i;
 
 	if(!Rack.Ready)
-		return;
+		return 0;
 
-	// 이동 중이면 비교하지 않음
-	if(m_St.Inv_St[INV_TRAVEL].Status1.MoveFlag || m_St.Inv_St[INV_HOIST].Status1.MoveFlag)
-		return;
+	side &= 1;
+	for(i=0; i<Rack.Station_Count; i++)
+	{
+		if(!SdimRange[i].Valid)
+			continue;
+		if(SdimRange[i].Side != side)
+			continue;
+		if(Bay_Cell_Relation(side, bay, SdimRange[i].TravStart, SdimRange[i].TravEnd) != 1)
+			continue;
+		if(Level_Cell_Relation(side, level, SdimRange[i].LiftStart, SdimRange[i].LiftEnd) != 1)
+			continue;
+		return (INT08U)(i + 1);
+	}
+	return 0;
+}
 
-	// Site_N 이 쓰는 좌/우 구분과 같은 기준
-	if((m_pgmEnv.Move_PosFlag == MOVE_POSITION_FORK1_L) ||
-	   (m_pgmEnv.Move_PosFlag == MOVE_POSITION_FORK2_L) ||
-	   (m_pgmEnv.Move_PosFlag == MOVE_POSITION_NONE))
-		side = LEFT;
+// 창 판정. moving=1 이면 0
+//   mode 0 = 대칭 ±tol / 안이면 ±(tol+hys)  (랙 주행·모든 승강)
+//   mode 1 = 스테이션 주행 전용: 안이면 위= +tol, 아래= -(tol+hys)  (옛 코드와 동일)
+static INT08U Axis_Window_Hit(INT32S cur, INT32S target, INT32S tol, INT32S hys,
+							  INT08U was_in, INT08U moving, INT08U station_trav_mode)
+{
+	INT32S lo, hi;
+
+	if(moving)
+		return 0;
+	if(was_in)
+	{
+		if(station_trav_mode)
+		{
+			hi = target + tol;
+			lo = target - tol - hys;
+		}
+		else
+		{
+			hi = target + tol + hys;
+			lo = target - tol - hys;
+		}
+	}
 	else
-		side = RIGHT;
+	{
+		hi = target + tol;
+		lo = target - tol;
+	}
+	return ((cur >= lo) && (cur <= hi)) ? 1 : 0;
+}
 
-	trav_pos = m_St.Inv_St[INV_TRAVEL].Current_Pos;
-	lift_pos = m_St.Inv_St[INV_HOIST].Current_Pos;
+static void Get_InPos_TolHys(INT32S* trav_tol, INT32S* trav_hys, INT32S* lift_tol, INT32S* lift_hys)
+{
+	*trav_tol = Check_Available_Trav_InPostion_Tolerance() ?
+		(INT32S)m_ExtSEnv2.TravDrive.InPos_Tolerance : DEF_TRAV_IN_POS_OFFSET;
+	*trav_hys = Check_Available_Trav_InPostion_Hysteresis() ?
+		(INT32S)m_ExtSEnv2.TravDrive.InPos_Hysteresis : DEF_TRAV_POS_HYSTERESIS;
+	*lift_tol = Check_Available_Lift_InPostion_Tolerance() ?
+		(INT32S)m_ExtSEnv2.LiftDrive.InPos_Tolerance : DEF_LIFT_IN_POS_OFFSET;
+	*lift_hys = Check_Available_Lift_InPostion_Hysteresis() ?
+		(INT32S)m_ExtSEnv2.LiftDrive.InPos_Hysteresis : DEF_LIFT_POS_HYSTERESIS;
+}
 
-	// 기존 Site_N 과 같이 수동 주행 범위(±200mm) 밖이면 번호를 안 매기므로 비교 제외
-	if((trav_pos < (Rack.Bay_Start - 200)) || (trav_pos > (Rack.Bay_End + 200)))
+///---------------------------------------------
+/// 1) 금지랙 · 스테이션 FROM/TO 스캔 → 막힘 판정
+///---------------------------------------------
+
+// 스테이션 st_no(1-based) 의 FROM/TO (없으면 0)
+//   예: St5 TravStart~End 로 베이 점 3,4,5 와 겹침을 밖에서 비교할 때 사용
+INT08U RackSetting_GetStationFromTo(INT08U st_no, INT08U* side,
+									INT32S* trav_lo, INT32S* trav_hi,
+									INT32S* lift_lo, INT32S* lift_hi)
+{
+	const SdimRange_t* r;
+
+	if(side) *side = 0;
+	if(trav_lo) *trav_lo = 0;
+	if(trav_hi) *trav_hi = 0;
+	if(lift_lo) *lift_lo = 0;
+	if(lift_hi) *lift_hi = 0;
+
+	if(!Rack.Ready || (st_no == 0) || (st_no > Rack.Station_Count))
+		return 0;
+
+	r = &SdimRange[st_no - 1];
+	if(!r->Valid)
+		return 0;
+
+	if(side) *side = r->Side;
+	if(trav_lo) *trav_lo = r->TravStart;
+	if(trav_hi) *trav_hi = r->TravEnd;
+	if(lift_lo) *lift_lo = r->LiftStart;
+	if(lift_hi) *lift_hi = r->LiftEnd;
+	return 1;
+}
+
+// 스테이션 FROM/TO 가 침범하는 베이 번호 목록 (1-based). 반환 = 채운 개수
+INT16U RackSetting_ScanStationBayOccupy(INT08U st_no, INT16U* out_bays, INT16U max_n)
+{
+	INT16U n = 0;
+	INT16U b;
+	const SdimRange_t* r;
+
+	if(!out_bays || (max_n == 0))
+		return 0;
+	if(!Rack.Ready || (st_no == 0) || (st_no > Rack.Station_Count))
+		return 0;
+
+	r = &SdimRange[st_no - 1];
+	if(!r->Valid)
+		return 0;
+
+	for(b=1; b<=Rack.Bay_Count; b++)
+	{
+		if(Bay_Cell_Relation(r->Side, b, r->TravStart, r->TravEnd) != 1)
+			continue;
+		if(n < max_n)
+			out_bays[n] = b;
+		n++;
+		if(n >= max_n)
+			break;
+	}
+	return n;
+}
+
+// 스테이션 FROM/TO 가 침범하는 레벨 번호 목록 (1-based)
+INT16U RackSetting_ScanStationLevelOccupy(INT08U st_no, INT08U* out_levels, INT16U max_n)
+{
+	INT16U n = 0;
+	INT16U lv;
+	const SdimRange_t* r;
+
+	if(!out_levels || (max_n == 0))
+		return 0;
+	if(!Rack.Ready || (st_no == 0) || (st_no > Rack.Station_Count))
+		return 0;
+
+	r = &SdimRange[st_no - 1];
+	if(!r->Valid)
+		return 0;
+
+	for(lv=1; lv<=Rack.Level_Count; lv++)
+	{
+		if(Level_Cell_Relation(r->Side, lv, r->LiftStart, r->LiftEnd) != 1)
+			continue;
+		if(n < max_n)
+			out_levels[n] = (INT08U)lv;
+		n++;
+		if(n >= max_n)
+			break;
+	}
+	return n;
+}
+
+// 스테이션 점유 칸 중 Vexi 금지랙과 겹치는 첫 칸 (독립 검사)
+//   반환 1 = 겹침 있음 → *hit_bay / *hit_level 에 첫 칸. 0 = 없음
+INT08U RackSetting_ScanStationProhibitHit(INT08U st_no, INT16U* hit_bay, INT08U* hit_level)
+{
+	INT16U b, lv;
+	INT08U side;
+	const SdimRange_t* r;
+
+	if(hit_bay) *hit_bay = 0;
+	if(hit_level) *hit_level = 0;
+
+	if(!Rack.Ready || !RackExt.Ready || (st_no == 0) || (st_no > Rack.Station_Count))
+		return 0;
+
+	r = &SdimRange[st_no - 1];
+	if(!r->Valid)
+		return 0;
+
+	side = r->Side;
+	for(b=1; b<=Rack.Bay_Count; b++)
+	{
+		if(Bay_Cell_Relation(side, b, r->TravStart, r->TravEnd) != 1)
+			continue;
+		for(lv=1; lv<=Rack.Level_Count; lv++)
+		{
+			if(Level_Cell_Relation(side, lv, r->LiftStart, r->LiftEnd) != 1)
+				continue;
+			if(Is_ProhibitRackOnly(side, b, (INT08U)lv))
+			{
+				if(hit_bay) *hit_bay = b;
+				if(hit_level) *hit_level = (INT08U)lv;
+#if RACKSETTING_LOG
+				printf("[RackSetting] St%d occupy hits Prohibit Bay%u Lv%u\r\n",
+					st_no, (unsigned)b, (unsigned)lv);
+#endif
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+// 작업 칸 막힘: 금지랙 / 스테이션 점유를 독립적으로 보고 reason 에 기입
+//   반환 1 = 막힘(에러 대상), 0 = 통과
+INT08U RackSetting_JudgeCellBlocked(INT08U side, INT16U bay, INT08U level, INT08U* reason)
+{
+	if(reason) *reason = RS_BLOCK_NONE;
+
+	if(!Rack.Ready || (bay == 0) || (level == 0))
+		return 0;
+
+	side &= 1;
+
+	if(Is_ProhibitRackOnly(side, bay, level))
+	{
+		if(reason) *reason = RS_BLOCK_PROHIBIT;
+		return 1;
+	}
+	if(Is_Station_Blocked(side, bay, level))
+	{
+		if(reason) *reason = RS_BLOCK_STATION;
+		return 1;
+	}
+	return 0;
+}
+
+///---------------------------------------------
+/// 3) 티칭 점 ↔ FROM/TO 연결 (한 뷰로 조회만, 원본 데이터는 분리 유지)
+///---------------------------------------------
+
+// Init/Sdim 갱신 때 만든 연결 요약 복사. 반환 1 = out 채움
+INT08U RackSetting_GetStationLink(INT08U st_no, RackSetting_StLink_t* out)
+{
+	if(!out)
+		return 0;
+	memset(out, 0, sizeof(*out));
+	if(!StLink_Ready || (st_no == 0) || (st_no > Rack.Station_Count))
+		return 0;
+	*out = StLink[st_no - 1];
+	return out->Ready;
+}
+
+// 절대위치(mm)가 어느 스테이션 FROM/TO 안인지. 반환 1 = 안, *st_no 에 번호
+INT08U RackSetting_AbsInStationOccupy(INT08U side, INT32S trav_mm, INT32S lift_mm, INT08U* st_no)
+{
+	INT08U i;
+
+	if(st_no) *st_no = 0;
+	if(!Rack.Ready)
+		return 0;
+
+	side &= 1;
+	for(i=0; i<Rack.Station_Count; i++)
+	{
+		if(!SdimRange[i].Valid)
+			continue;
+		if(SdimRange[i].Side != side)
+			continue;
+		if((trav_mm < SdimRange[i].TravStart) || (trav_mm > SdimRange[i].TravEnd))
+			continue;
+		if((lift_mm < SdimRange[i].LiftStart) || (lift_mm > SdimRange[i].LiftEnd))
+			continue;
+		if(st_no) *st_no = (INT08U)(i + 1);
+		return 1;
+	}
+	return 0;
+}
+
+// 티칭 베이 번호가 어느 스테이션 주행 FROM/TO 칸에 덮이는지 (레벨 무시). 반환 1 = 덮임
+INT08U RackSetting_BayCoveredByStation(INT08U side, INT16U bay_no, INT08U* st_no)
+{
+	INT08U i;
+
+	if(st_no) *st_no = 0;
+	if(!Rack.Ready || (bay_no == 0) || (bay_no > Rack.Bay_Count))
+		return 0;
+
+	side &= 1;
+	for(i=0; i<Rack.Station_Count; i++)
+	{
+		if(!SdimRange[i].Valid)
+			continue;
+		if(SdimRange[i].Side != side)
+			continue;
+		if(Bay_Cell_Relation(side, bay_no, SdimRange[i].TravStart, SdimRange[i].TravEnd) != 1)
+			continue;
+		if(st_no) *st_no = (INT08U)(i + 1);
+		return 1;
+	}
+	return 0;
+}
+
+///---------------------------------------------
+/// 2) 정위치 비트 — 옛 기준과 동일 (목표 ±tol / 이미 안이면 ±tol+hys). m_St 에 안 씀
+///---------------------------------------------
+
+// st_no>0 : 스테이션 정위치 / st_no==0 : 랙 칸(bay/level 1-based)
+// prev : 직전 비트(히스테리시스). NULL 이면 전부 0으로 본다
+// 반환 1 = out 채움, 0 = 인자/준비 실패
+INT08U RackSetting_JudgeInPosition(INT08U st_no, INT16U bay_no, INT08U level_no,
+								   INT32S cur_trav, INT32S cur_lift,
+								   INT08U trav_moving, INT08U lift_moving,
+								   const RackSetting_InPosBits_t* prev,
+								   RackSetting_InPosBits_t* out)
+{
+	INT32S trav_tol, trav_hys, lift_tol, lift_hys;
+	INT32S trav_com, lift_up, lift_dn;
+	RackSetting_InPosBits_t p;
+	CellOffsetSTR off;
+	INT08U st_left;
+
+	if(!out)
+		return 0;
+
+	memset(out, 0, sizeof(*out));
+	if(!Rack.Ready)
+		return 0;
+
+	if(prev)
+		p = *prev;
+	else
+		memset(&p, 0, sizeof(p));
+
+	Get_InPos_TolHys(&trav_tol, &trav_hys, &lift_tol, &lift_hys);
+
+	if(st_no > 0)
+	{
+		if(st_no > Rack.Station_Count)
+			return 0;
+
+		st_left = (Rack.st[st_no - 1].ForkDepth < 0) ? 1 : 0;
+		trav_com = Rack.st[st_no - 1].InPosition.TravPos;
+		lift_up = Rack.st[st_no - 1].InPosition.LiftPos + (INT32S)Rack.st[st_no - 1].LevelUpOffset;
+		lift_dn = Rack.st[st_no - 1].InPosition.LiftPos + (INT32S)Rack.st[st_no - 1].LevelDnOffset;
+
+		if(st_left)
+		{
+			out->Trav_Left = Axis_Window_Hit(cur_trav, trav_com, trav_tol, trav_hys,
+											 (INT08U)(p.Trav_Left || p.Trav_Right), trav_moving, 1);
+			out->Trav_Right = 0;
+			out->LiftUp_Left = Axis_Window_Hit(cur_lift, lift_up, lift_tol, lift_hys, p.LiftUp_Left, lift_moving, 0);
+			out->LiftDown_Left = Axis_Window_Hit(cur_lift, lift_dn, lift_tol, lift_hys, p.LiftDown_Left, lift_moving, 0);
+			if(out->LiftUp_Left)
+				out->LiftDown_Left = 0;
+			else if(out->LiftDown_Left)
+				out->LiftUp_Left = 0;
+			out->LiftUp_Right = 0;
+			out->LiftDown_Right = 0;
+		}
+		else
+		{
+			out->Trav_Right = Axis_Window_Hit(cur_trav, trav_com, trav_tol, trav_hys,
+											  (INT08U)(p.Trav_Left || p.Trav_Right), trav_moving, 1);
+			out->Trav_Left = 0;
+			out->LiftUp_Right = Axis_Window_Hit(cur_lift, lift_up, lift_tol, lift_hys, p.LiftUp_Right, lift_moving, 0);
+			out->LiftDown_Right = Axis_Window_Hit(cur_lift, lift_dn, lift_tol, lift_hys, p.LiftDown_Right, lift_moving, 0);
+			if(out->LiftUp_Right)
+				out->LiftDown_Right = 0;
+			else if(out->LiftDown_Right)
+				out->LiftUp_Right = 0;
+			out->LiftUp_Left = 0;
+			out->LiftDown_Left = 0;
+		}
+		return 1;
+	}
+
+	// 랙 칸
+	if((bay_no == 0) || (level_no == 0) || (bay_no > Rack.Bay_Count) || (level_no > Rack.Level_Count))
+		return 0;
+
+	memset(&off, 0, sizeof(off));
+	Read_CellOffset_Bay_Lv((INT08U)bay_no, level_no, &off);
+	if(((off.Bay_No + 1) != bay_no) && ((off.Lv_No + 1) != level_no))
+	{
+		off.Trav_Left = 0;
+		off.Trav_Right = 0;
+		off.Lift_Left = 0;
+		off.Lift_Right = 0;
+	}
+
+	trav_com = Rack.Bay_Position[LEFT][bay_no - 1] + off.Trav_Left;
+	out->Trav_Left = Axis_Window_Hit(cur_trav, trav_com, trav_tol, trav_hys, p.Trav_Left, trav_moving, 0);
+
+	trav_com = Rack.Bay_Position[RIGHT][bay_no - 1] + off.Trav_Right;
+	out->Trav_Right = Axis_Window_Hit(cur_trav, trav_com, trav_tol, trav_hys, p.Trav_Right, trav_moving, 0);
+
+	lift_up = Rack.Level_Position[LEFT][level_no - 1] + (INT32S)m_ExtSEnv2.LiftDrive.LevelUpOffset + off.Lift_Left;
+	lift_dn = Rack.Level_Position[LEFT][level_no - 1] + (INT32S)m_ExtSEnv2.LiftDrive.LevelDnOffset + off.Lift_Left;
+	out->LiftUp_Left = Axis_Window_Hit(cur_lift, lift_up, lift_tol, lift_hys, p.LiftUp_Left, lift_moving, 0);
+	if(out->LiftUp_Left)
+		out->LiftDown_Left = 0;
+	else
+		out->LiftDown_Left = Axis_Window_Hit(cur_lift, lift_dn, lift_tol, lift_hys, p.LiftDown_Left, lift_moving, 0);
+
+	lift_up = Rack.Level_Position[RIGHT][level_no - 1] + (INT32S)m_ExtSEnv2.LiftDrive.LevelUpOffset + off.Lift_Right;
+	lift_dn = Rack.Level_Position[RIGHT][level_no - 1] + (INT32S)m_ExtSEnv2.LiftDrive.LevelDnOffset + off.Lift_Right;
+	out->LiftUp_Right = Axis_Window_Hit(cur_lift, lift_up, lift_tol, lift_hys, p.LiftUp_Right, lift_moving, 0);
+	if(out->LiftUp_Right)
+		out->LiftDown_Right = 0;
+	else
+		out->LiftDown_Right = Axis_Window_Hit(cur_lift, lift_dn, lift_tol, lift_hys, p.LiftDown_Right, lift_moving, 0);
+
+	return 1;
+}
+
+///---------------------------------------------
+/// 4) 포크 진출 인가 (데이터 판정만). DST/화물/끝단 센서는 호출 쪽에서
+///---------------------------------------------
+
+// dir_left=1 좌진출 / lift_is_up=1 상위치 작업
+// work_st_no>0 이면 스테이션 작업(자기 점유 칸은 막힘으로 안 봄)
+// forbid_left_at_station=1 이면 스테이션에서 좌진출 금지 (옛 몰드 2호기 옵션)
+// 반환 1 = 진출 가능, 0 = 불가 (*reason_code = RS_FOUT_*)
+INT08U RackSetting_CanForkOut(INT08U dir_left, INT08U lift_is_up,
+							  INT08U work_st_no, INT16U work_bay, INT08U work_level,
+							  const RackSetting_InPosBits_t* inpos,
+							  INT08U forbid_left_at_station,
+							  INT08U* reason_code)
+{
+	INT08U side;
+	INT08U reason;
+	INT08U owner;
+	INT08U trav_ok, lift_ok;
+
+	if(reason_code) *reason_code = RS_FOUT_OK;
+
+	if(!Rack.Ready)
+	{
+		if(reason_code) *reason_code = RS_FOUT_NOT_READY;
+		return 0;
+	}
+	if(!inpos)
+	{
+		if(reason_code) *reason_code = RS_FOUT_BAD_ARG;
+		return 0;
+	}
+
+	if(work_st_no > 0)
+	{
+		if(work_st_no > Rack.Station_Count)
+		{
+			if(reason_code) *reason_code = RS_FOUT_BAD_ARG;
+			return 0;
+		}
+		if(forbid_left_at_station && dir_left)
+		{
+			if(reason_code) *reason_code = RS_FOUT_DIR_FORBIDDEN;
+			return 0;
+		}
+		side = (Rack.st[work_st_no - 1].ForkDepth < 0) ? LEFT : RIGHT;
+	}
+	else
+	{
+		side = dir_left ? LEFT : RIGHT;
+	}
+
+	if(dir_left)
+	{
+		trav_ok = inpos->Trav_Left;
+		lift_ok = lift_is_up ? inpos->LiftUp_Left : inpos->LiftDown_Left;
+	}
+	else
+	{
+		trav_ok = inpos->Trav_Right;
+		lift_ok = lift_is_up ? inpos->LiftUp_Right : inpos->LiftDown_Right;
+	}
+
+	if(!trav_ok || !lift_ok)
+	{
+		if(reason_code) *reason_code = RS_FOUT_NOT_INPOS;
+		return 0;
+	}
+
+	// 랙 칸 작업: 금지랙 / 타 스테이션 점유면 불가. 자기 스테이션 점유는 허용
+	if((work_bay != 0) && (work_level != 0))
+	{
+		if(RackSetting_JudgeCellBlocked(side, work_bay, work_level, &reason))
+		{
+			if(reason == RS_BLOCK_STATION)
+			{
+				owner = Station_Owning_Cell(side, work_bay, work_level);
+				if((work_st_no != 0) && (owner == work_st_no))
+					;		// 자기 스테이션 점유 → 통과
+				else
+				{
+					if(reason_code) *reason_code = RS_FOUT_CELL_BLOCKED;
+					return 0;
+				}
+			}
+			else
+			{
+				if(reason_code) *reason_code = RS_FOUT_CELL_BLOCKED;
+				return 0;
+			}
+		}
+	}
+
+	// 스테이션 작업: 점유∩금지 (연결 뷰가 있으면 그걸 쓰고, 없으면 즉시 스캔)
+	if(work_st_no > 0)
+	{
+		if(StLink_Ready && StLink[work_st_no - 1].Ready && StLink[work_st_no - 1].HaveOccupy)
+		{
+			if(StLink[work_st_no - 1].ProhibitOverlap)
+			{
+				if(reason_code) *reason_code = RS_FOUT_CELL_BLOCKED;
+				return 0;
+			}
+		}
+		else if(RackSetting_ScanStationProhibitHit(work_st_no, 0, 0))
+		{
+			if(reason_code) *reason_code = RS_FOUT_CELL_BLOCKED;
+			return 0;
+		}
+	}
+
+	(void)RackExt.Fork_Type;	// 싱글/더블은 행·금지 규칙(Is_ProhibitRackOnly)과 inpos 좌우로 이미 반영
+	if(reason_code) *reason_code = RS_FOUT_OK;
+	return 1;
+}
+
+///---------------------------------------------
+/// //261209_PCE 추가 — TEST=1 운용: 정위치 비트 적용 + 포크 진출(데이터+센서+정책플래그)
+///   본문(dev_SRM)은 아래 함수만 호출한다.
+///---------------------------------------------
+
+// (RS_FOUT_SENSOR / RS_FOUT_PROHIBIT_CELL 은 dev_SRM.h)
+
+// GT / 몰드 등 — Site_No 복붙 함수 대신 플래그
+static void RackSetting_GetForkPolicy(INT08U* deep_dst_relax, INT08U* forbid_left_at_station)
+{
+	*deep_dst_relax = 0;
+	*forbid_left_at_station = 0;
+
+	if(checkFusingString((INT08U*)m_ExtSEnv.mDevice.ProjectID.ProjectNo, (INT08U*)HANKOOK_TIRE_TP2, 6) != 0)
 		return;
 
-	trav_tol = Check_Available_Trav_InPostion_Tolerance() ? (INT32S)m_ExtSEnv2.TravDrive.InPos_Tolerance : DEF_TRAV_IN_POS_OFFSET;
-	lift_tol = Check_Available_Lift_InPostion_Tolerance() ? (INT32S)m_ExtSEnv2.LiftDrive.InPos_Tolerance : DEF_LIFT_IN_POS_OFFSET;
+	if((m_ExtSEnv.mDevice.ProjectID.Group_ID == HANKOOK_TIRE_TP2_PCR_GT_LOT1) ||
+	   (m_ExtSEnv.mDevice.ProjectID.Group_ID == HANKOOK_TIRE_TP2_PCR_GT_LOT2) ||
+	   (m_ExtSEnv.mDevice.ProjectID.Group_ID == HANKOOK_TIRE_TP2_PCR_GT_LOT3) ||
+	   (m_ExtSEnv.mDevice.ProjectID.Group_ID == HANKOOK_TIRE_TP2_PCR_GT_LOT4))
+	{
+		*deep_dst_relax = 1;		// 옛 Enable_State_1
+	}
 
-	if(!RackSetting_Locate(side, trav_pos, lift_pos, trav_tol, lift_tol, &new_st, &new_bay, &new_lv))
+	if((m_ExtSEnv.mDevice.ProjectID.Group_ID == HANKOOK_TIRE_TP2_PCR_MOLD) &&
+	   (m_ExtSEnv.mDevice.ProjectID.Device_ID == 2))
+	{
+		*forbid_left_at_station = 1;	// 옛 Enable_State_2
+	}
+}
+
+static void RackSetting_FillInposFromSt(RackSetting_InPosBits_t* b)
+{
+	b->Trav_Left = m_St.PosFork1.Position1.Bit.Trav_Left ? 1 : 0;
+	b->Trav_Right = m_St.PosFork1.Position1.Bit.Trav_Right ? 1 : 0;
+	b->LiftUp_Left = m_St.PosFork1.Position1.Bit.LiftUp_Left ? 1 : 0;
+	b->LiftDown_Left = m_St.PosFork1.Position1.Bit.LiftDown_Left ? 1 : 0;
+	b->LiftUp_Right = m_St.PosFork1.Position1.Bit.LiftUp_Right ? 1 : 0;
+	b->LiftDown_Right = m_St.PosFork1.Position1.Bit.LiftDown_Right ? 1 : 0;
+}
+
+static void RackSetting_WriteInposToSt(const RackSetting_InPosBits_t* b)
+{
+	m_St.PosFork1.Position1.Bit.Trav_Left = b->Trav_Left ? 1 : 0;
+	m_St.PosFork1.Position1.Bit.Trav_Right = b->Trav_Right ? 1 : 0;
+	m_St.PosFork1.Position1.Bit.LiftUp_Left = b->LiftUp_Left ? 1 : 0;
+	m_St.PosFork1.Position1.Bit.LiftDown_Left = b->LiftDown_Left ? 1 : 0;
+	m_St.PosFork1.Position1.Bit.LiftUp_Right = b->LiftUp_Right ? 1 : 0;
+	m_St.PosFork1.Position1.Bit.LiftDown_Right = b->LiftDown_Right ? 1 : 0;
+}
+
+static void RackSetting_ApplyHomeMaintBits(void)
+{
+	INT32S trav_cur = m_St.Inv_St[INV_TRAVEL].Current_Pos;
+	INT32S lift_cur = m_St.Inv_St[INV_HOIST].Current_Pos;
+	INT32S t_hi, t_lo, l_hi, l_lo;
+
+	t_hi = m_ExtSEnv2.TravDrive.Maintenance_Pos + m_ExtSEnv2.TravDrive.InPos_Tolerance;
+	t_lo = m_ExtSEnv2.TravDrive.Maintenance_Pos - m_ExtSEnv2.TravDrive.InPos_Tolerance;
+	l_hi = m_ExtSEnv2.LiftDrive.Maintenance_Pos + m_ExtSEnv2.LiftDrive.InPos_Tolerance;
+	l_lo = m_ExtSEnv2.LiftDrive.Maintenance_Pos - m_ExtSEnv2.LiftDrive.InPos_Tolerance;
+
+	if((trav_cur >= t_lo) && (trav_cur <= t_hi) && (lift_cur >= l_lo) && (lift_cur <= l_hi))
+		m_St.SRM_Status2.Bit.MaintanencePos = 1;
+	else
+		m_St.SRM_Status2.Bit.MaintanencePos = 0;
+
+	if(m_St.PosFork1.Position1.Bit.Trav_Left || m_St.PosFork1.Position1.Bit.Trav_Right)
+		m_St.Inv_St[INV_TRAVEL].Status1.InPosition = 1;
+	else
+		m_St.Inv_St[INV_TRAVEL].Status1.InPosition = 0;
+
+	if(m_St.PosFork1.Position1.Bit.LiftUp_Left || m_St.PosFork1.Position1.Bit.LiftDown_Left ||
+	   m_St.PosFork1.Position1.Bit.LiftUp_Right || m_St.PosFork1.Position1.Bit.LiftDown_Right)
+		m_St.Inv_St[INV_HOIST].Status1.InPosition = 1;
+	else
+		m_St.Inv_St[INV_HOIST].Status1.InPosition = 0;
+
+	m_St.SRM_Status2.Bit.HomePos = 0;
+	if((m_ExtSEnv2.TravDrive.Home_Pos_StationNo == 0) && (m_ExtSEnv2.TravDrive.Home_Pos_BayNo == 0))
+	{
+		if(m_St.PosFork1.St_No == 1)
+		{
+			if((m_St.PosFork1.Position1.Bit.Trav_Left || m_St.PosFork1.Position1.Bit.Trav_Right) &&
+			   (m_St.PosFork1.Position1.Bit.LiftDown_Left || m_St.PosFork1.Position1.Bit.LiftUp_Left ||
+				m_St.PosFork1.Position1.Bit.LiftDown_Right || m_St.PosFork1.Position1.Bit.LiftUp_Right))
+				m_St.SRM_Status2.Bit.HomePos = 1;
+		}
+	}
+	else if((m_ExtSEnv2.TravDrive.Home_Pos_StationNo != 0) && (m_ExtSEnv2.TravDrive.Home_Pos_BayNo == 0))
+	{
+		if(m_St.PosFork1.St_No == m_ExtSEnv2.TravDrive.Home_Pos_StationNo)
+		{
+			if((m_St.PosFork1.Position1.Bit.Trav_Left || m_St.PosFork1.Position1.Bit.Trav_Right) &&
+			   (m_St.PosFork1.Position1.Bit.LiftDown_Left || m_St.PosFork1.Position1.Bit.LiftUp_Left ||
+				m_St.PosFork1.Position1.Bit.LiftDown_Right || m_St.PosFork1.Position1.Bit.LiftUp_Right))
+				m_St.SRM_Status2.Bit.HomePos = 1;
+		}
+	}
+	else
+	{
+		if((m_St.PosFork1.Level_No == 1) &&
+		   (m_St.PosFork1.Bay_No == m_ExtSEnv2.TravDrive.Home_Pos_BayNo))
+		{
+			if((m_St.PosFork1.Position1.Bit.Trav_Left || m_St.PosFork1.Position1.Bit.Trav_Right) &&
+			   (m_St.PosFork1.Position1.Bit.LiftDown_Left || m_St.PosFork1.Position1.Bit.LiftUp_Left ||
+				m_St.PosFork1.Position1.Bit.LiftDown_Right || m_St.PosFork1.Position1.Bit.LiftUp_Right))
+				m_St.SRM_Status2.Bit.HomePos = 1;
+		}
+	}
+}
+
+// //261209_PCE 추가 — JudgeInPosition 결과로 m_St 정위치 비트 기록 (옛 Travel_Hoist 비트부 대체)
+void RackSetting_ApplyInPositionBits(void)
+{
+	RackSetting_InPosBits_t prev, out;
+	INT08U st;
+	INT16U bay;
+	INT08U lv;
+
+	st = m_St.PosFork1.St_No;
+	bay = m_St.PosFork1.Bay_No;
+	lv = m_St.PosFork1.Level_No;
+
+	RackSetting_FillInposFromSt(&prev);
+
+	if((st == 0) && ((bay == 0) || (lv == 0)))
+	{
+		memset(&out, 0, sizeof(out));
+		RackSetting_WriteInposToSt(&out);
+		RackSetting_ApplyHomeMaintBits();
 		return;
+	}
 
-	old_st = m_St.PosFork1.St_No;
-	old_bay = m_St.PosFork1.Bay_No;
-	old_lv = m_St.PosFork1.Level_No;
+	if(!RackSetting_JudgeInPosition(st, bay, lv,
+			m_St.Inv_St[INV_TRAVEL].Current_Pos,
+			m_St.Inv_St[INV_HOIST].Current_Pos,
+			m_St.Inv_St[INV_TRAVEL].Status1.MoveFlag ? 1 : 0,
+			m_St.Inv_St[INV_HOIST].Status1.MoveFlag ? 1 : 0,
+			&prev, &out))
+	{
+		memset(&out, 0, sizeof(out));
+	}
 
-	// 스테이션 위에서는 기존 코드가 베이/레벨을 비워 둘 수 있으므로(0) 스테이션 번호만 비교하고,
-	// 스테이션 밖에서는 스테이션 번호 + 베이 + 레벨을 모두 비교한다.
-	Shadow_Total++;
-	if((old_st == new_st) && ((old_st != 0) || ((old_bay == new_bay) && (old_lv == new_lv))))
+	RackSetting_WriteInposToSt(&out);
+	RackSetting_ApplyHomeMaintBits();
+}
+
+// 센서층: 1=진출가능, 0=불가. *imp = FOUT_IMPOSSIBLE_REASON_*
+static INT08U RackSetting_SensorForkOk(INT08U dir_left, INT08U lift_is_up,
+									   INT08U deep_dst_relax, INT08U* imp)
+{
+	INT08U st = m_St.PosFork1.St_No;
+	INT08U single = (m_ExtSEnv.Machine.mType.Fork_Type == FORK_TYPE_SINGLE_DEEP) ? 1 : 0;
+
+	if(imp) *imp = FOUT_IMPOSSIBLE_REASON_NONE;
+
+	// 끝단
+	if(dir_left)
+	{
+		if(m_St.PosFork1.Position2.Bit.ForkLeft3)
+		{
+			if(imp) *imp = FOUT_IMPOSSIBLE_REASON_8;
+			return 0;
+		}
+	}
+	else
+	{
+		if(m_St.PosFork1.Position2.Bit.ForkRight3)
+		{
+			if(imp) *imp = FOUT_IMPOSSIBLE_REASON_9;
+			return 0;
+		}
+	}
+
+	// GT: deep 쪽이면 DST 완화 통과 (옛 State_1)
+	if(deep_dst_relax)
+	{
+		if(dir_left && (m_St.PosFork1.Fork_PosNo == (INT08S)(-1)))
+			return 1;
+		if((!dir_left) && (m_St.PosFork1.Fork_PosNo == (INT08S)1))
+			return 1;
+	}
+
+	// 랙 + 화물 + 하위치 → 간섭
+	if((st == 0) && Is_Exist_Goods(POS_FORK_1) && (!lift_is_up))
+	{
+		if(imp) *imp = FOUT_IMPOSSIBLE_REASON_3;
+		return 0;
+	}
+
+	// 스테이션: Check_St_ForkOut_DSTx_1 == 0 이면 센서 OK 경로
+	if(st > 0)
+	{
+		if(Check_St_ForkOut_DSTx_1((INT08U)(st - 1)) == 0)
+			return 1;
+	}
+
+	// 센터에서 DST 계열
+	if(!m_St.PosFork1.Position2.Bit.ForkCenter)
+		return 1;		// 센터 아니면 옛 코드도 진출 OK 분기가 있음(방향 재진출 등) — 데이터층 통과 후 허용
+
+	if(dir_left)
+	{
+		if(single)
+		{
+			if(Get_DI_State(IN_DSTL1))
+			{
+				if(imp) *imp = FOUT_IMPOSSIBLE_REASON_4;
+				return 0;
+			}
+			if(Get_DI_State(IN_DSTLe1))
+			{
+				if(imp) *imp = FOUT_IMPOSSIBLE_REASON_5;
+				return 0;
+			}
+		}
+		else
+		{
+			if(Check_DSTx_Sensor(POS_FORK_1, FORK_MOVE_LEFT))
+			{
+				if(Get_DI_State(IN_DSTL1))
+				{
+					if(imp) *imp = FOUT_IMPOSSIBLE_REASON_4;
+					return 0;
+				}
+			}
+			if(Get_DI_State(IN_DSTLR1))
+			{
+				if(imp) *imp = FOUT_IMPOSSIBLE_REASON_6;
+				return 0;
+			}
+			if(Get_DI_State(IN_ODSTL1))
+			{
+				if(imp) *imp = FOUT_IMPOSSIBLE_REASON_7;
+				return 0;
+			}
+		}
+	}
+	else
+	{
+		if(single)
+		{
+			if(Get_DI_State(IN_DSTR1))
+			{
+				if(imp) *imp = FOUT_IMPOSSIBLE_REASON_4;
+				return 0;
+			}
+			if(Get_DI_State(IN_DSTRe1))
+			{
+				if(imp) *imp = FOUT_IMPOSSIBLE_REASON_5;
+				return 0;
+			}
+		}
+		else
+		{
+			if(Check_DSTx_Sensor(POS_FORK_1, FORK_MOVE_RIGHT))
+			{
+				if(Get_DI_State(IN_DSTR1))
+				{
+					if(imp) *imp = FOUT_IMPOSSIBLE_REASON_4;
+					return 0;
+				}
+			}
+			if(Get_DI_State(IN_DSTRR1))
+			{
+				if(imp) *imp = FOUT_IMPOSSIBLE_REASON_6;
+				return 0;
+			}
+			if(Get_DI_State(IN_ODSTR1))
+			{
+				if(imp) *imp = FOUT_IMPOSSIBLE_REASON_7;
+				return 0;
+			}
+		}
+	}
+
+	return 1;
+}
+
+// //261209_PCE 추가 — 포크 진출 인가 통합 (CanForkOut + 센서 DI + GT/몰드 플래그)
+void RackSetting_CheckForkOutEnable(void)
+{
+	RackSetting_InPosBits_t inpos;
+	INT08U deep_relax = 0, forbid_left = 0;
+	INT08U st, lv;
+	INT16U bay;
+	INT08U rc = 0, imp = 0;
+	INT08U left_ok = 0, right_ok = 0;
+	INT08U lift_up;
+	CellPosSTR cell;
+	INT08U pr;
+
+	if(m_St.SRM_Mode.Bit.Setup || m_St.SRM_Mode.Bit.Force)
+	{
+		m_St.Inv_St[INV_FORK_1].Status1.ForkOut_Left_OK = 1;
+		m_St.Inv_St[INV_FORK_1].Status1.ForkOut_Right_OK = 1;
 		return;
+	}
 
-	Shadow_Diff++;
+	if(!(m_St.SRM_Mode.Bit.Auto || m_St.SRM_Mode.Bit.Manual))
+	{
+		m_St.Inv_St[INV_FORK_1].Status1.ForkOut_Left_OK = 0;
+		m_St.Inv_St[INV_FORK_1].Status1.ForkOut_Right_OK = 0;
+		return;
+	}
 
-	if(last_valid && (last_side == side) &&
-	   (last_old_st == old_st) && (last_new_st == new_st) &&
-	   (last_old_bay == old_bay) && (last_new_bay == new_bay) &&
-	   (last_old_lv == old_lv) && (last_new_lv == new_lv))
-		return;		// 같은 불일치를 반복해서 찍지 않음
+	RackSetting_GetForkPolicy(&deep_relax, &forbid_left);
+	RackSetting_FillInposFromSt(&inpos);
 
-	last_valid = 1;
-	last_side = side;
-	last_old_st = old_st;	last_new_st = new_st;
-	last_old_bay = old_bay;	last_new_bay = new_bay;
-	last_old_lv = old_lv;	last_new_lv = new_lv;
+	st = m_St.PosFork1.St_No;
+	bay = m_St.PosFork1.Bay_No;
+	lv = m_St.PosFork1.Level_No;
+
+	// 좌
+	if(inpos.Trav_Left && (inpos.LiftUp_Left || inpos.LiftDown_Left))
+	{
+		lift_up = inpos.LiftUp_Left ? 1 : 0;
+		if(RackSetting_CanForkOut(1, lift_up, st, bay, lv, &inpos, forbid_left, &rc))
+		{
+			if(RackSetting_SensorForkOk(1, lift_up, deep_relax, &imp))
+				left_ok = 1;
+		}
+	}
+
+	// 우
+	if(inpos.Trav_Right && (inpos.LiftUp_Right || inpos.LiftDown_Right))
+	{
+		lift_up = inpos.LiftUp_Right ? 1 : 0;
+		if(RackSetting_CanForkOut(0, lift_up, st, bay, lv, &inpos, 0, &rc))
+		{
+			if(RackSetting_SensorForkOk(0, lift_up, deep_relax, &imp))
+				right_ok = 1;
+		}
+	}
+
+	// 금지랙(현재 칸) — 스테이션 대상 셀은 Station 채움
+	memset(&cell, 0, sizeof(cell));
+	cell.Station = st;
+	cell.Bay_ID = bay;
+	cell.Level_ID = lv;
+	cell.Row_ID = m_St.PosFork1.Row_ID;
+	pr = Check_Prohibit_Rack(&cell);
+	if(pr)
+	{
+		left_ok = 0;
+		right_ok = 0;
+		imp = FOUT_IMPOSSIBLE_REASON_11;
+		(void)rc;
+	}
+
+	m_St.Inv_St[INV_FORK_1].Status1.ForkOut_Left_OK = left_ok ? 1 : 0;
+	m_St.Inv_St[INV_FORK_1].Status1.ForkOut_Right_OK = right_ok ? 1 : 0;
 
 #if RACKSETTING_LOG
-	printf("[RackSetting] SHADOW DIFF side=%d trav=%ld lift=%ld | old St%d Bay%d Lv%d | new St%d Bay%d Lv%d | diff %lu/%lu\r\n",
-		side, (long)trav_pos, (long)lift_pos,
-		old_st, old_bay, old_lv, new_st, new_bay, new_lv,
-		(unsigned long)Shadow_Diff, (unsigned long)Shadow_Total);
+	if((!left_ok) || (!right_ok))
+	{
+		printf("[RackSetting] ForkEnable L=%u R=%u rc=%u imp=%u deep=%u forbL=%u St%u Bay%u Lv%u\r\n",
+			(unsigned)left_ok, (unsigned)right_ok, (unsigned)rc, (unsigned)imp,
+			(unsigned)deep_relax, (unsigned)forbid_left,
+			(unsigned)st, (unsigned)bay, (unsigned)lv);
+	}
 #endif
-#endif
+	(void)imp;
 }
