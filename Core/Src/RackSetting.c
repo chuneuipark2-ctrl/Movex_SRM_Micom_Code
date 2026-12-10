@@ -549,11 +549,23 @@ static void Step_Pick(INT08U forward, INT32S cur, INT32S margin, INT32S pos, INT
 //   target_pos  : 이동할 주행 위치(mm)
 //   target_id   : 베이면 베이 번호, 스테이션이면 St_No, 시작/끝 위치면 0
 //   target_kind : KIND_BAY / KIND_STATION / KIND_NONE(= 수동 시작/끝 위치)  (필요 없으면 NULL)
+/* 261210_PCE — 아래 Sdim/Cell 뒤에 정의. 점유·2축 구역 판별 */
+static INT08U Level_Lift_Eaten_At_Trav(INT08U side, INT08U level, INT32S cur_trav, INT32S trav_tol);
+static INT08U Station_Column_Overlaps_Rack(INT08U side, INT32S cur_trav_pos, INT32S trav_tol);
+static INT08U Abs_In_Rack_2D(INT08U side, INT32S trav_mm, INT32S lift_mm);
+static INT08U Abs_In_Station_Occupy_Side(INT08U side, INT32S trav_mm, INT32S lift_mm, INT08U* st_no);
+
+// 수동 주행: 오름차순 배열(St점 + Bay)에서 다음 점.  //261210_PCE
+//   지금 레벨 기준으로 막힌 칸만 스킵 → 같은 배열이라도
+//   Lv2: B1→B2→B3→St1→B6 / Lv1: B1→B2→B3→B4→B5→B6 처럼 달라질 수 있음
+//   (St 점유·금지는 베이×레벨 2D. 주행축만으로 베이를 통째 지우지 않음)
 INT08U RackSetting_StepBay(INT08U side, INT08U forward, INT32S cur_bay_pos, INT32S margin,
 						   INT08U level_no, INT32S* target_pos, INT16U* target_id, INT08U* target_kind)
 {
 	INT16U i;
 	INT16U n;
+	INT08U lv;
+	INT08U bay_blocked;
 	const Rack_Setting_Information* a;
 	INT08U found = 0;
 	INT32S best_pos = 0;
@@ -569,8 +581,29 @@ INT08U RackSetting_StepBay(INT08U side, INT08U forward, INT32S cur_bay_pos, INT3
 	{
 		if((a[i].KIND != KIND_BAY) && (a[i].KIND != KIND_STATION))
 			continue;
-		if((a[i].KIND == KIND_BAY) && Is_Prohibited(side, a[i].ID, level_no))
-			continue;		// 막힌 베이는 건너뜀
+		if(a[i].KIND == KIND_BAY)
+		{
+			if(level_no != 0)
+			{
+				if(Is_Prohibited(side, a[i].ID, level_no))
+					continue;
+			}
+			else
+			{
+				/* 레벨 미지: 어느 레벨에서든 막히면 스킵(보수) */
+				bay_blocked = 0;
+				for(lv = 1; lv <= Rack.Level_Count; lv++)
+				{
+					if(Is_Prohibited(side, a[i].ID, lv))
+					{
+						bay_blocked = 1;
+						break;
+					}
+				}
+				if(bay_blocked)
+					continue;
+			}
+		}
 		Step_Pick(forward, cur_bay_pos, margin, a[i].POSITION, a[i].ID, a[i].KIND,
 				  &found, &best_pos, &best_id, &best_kind);
 	}
@@ -587,12 +620,10 @@ INT08U RackSetting_StepBay(INT08U side, INT08U forward, INT32S cur_bay_pos, INT3
 		*target_kind = best_kind;
 	return 1;
 }
-// 수동 승강: 지금 Trav 열(베이 칸 vs 스테이션 열)에 따라 후보가 달라진다.  //261210_PCE
-//   - 스테이션 열(같은 쪽 St 의 Trav±trav_tol): 그 Trav 를 공유하는 STATION 만 (높이 오름차순).
-//     예) St1@Lift1000 + St3@Lift4000 동일 Trav → 상승 시 중간 랙 레벨 건너뛰고 St3.
-//   - 베이 열: KIND_LEVEL 만 (+ 금지랙 스킵, offset). 다른 Trav 의 스테이션은 넣지 않음.
-//   - 수동 Start/End 는 양쪽 공통.
-// 반환 : 1 = 찾음, 0 = 없음
+
+// 수동 승강: 오름차순 배열 + (주행·승강 동시) 구역 판별  //261210_PCE
+//   · 비간섭 St 구역(점유∩랙=∅, 지금 좌표가 St 영역/같은 Trav): 같은 Trav St 높이만
+//   · 랙 구역 또는 St가 랙을 먹음: St(같은 Trav) + 레벨(먹힌 레벨·금지 스킵) 높이순
 INT08U RackSetting_StepLevel(INT08U side, INT08U forward, INT32S cur_level_pos, INT32S offset, INT32S margin,
 							 INT16U bay_no, INT08U has_goods,
 							 INT32S cur_trav_pos, INT32S trav_tol,
@@ -605,9 +636,16 @@ INT08U RackSetting_StepLevel(INT08U side, INT08U forward, INT32S cur_level_pos, 
 	INT32S best_pos = 0;
 	INT16U best_id = 0;
 	INT08U best_kind = KIND_NONE;
-	INT08U on_station_column = 0;
+	INT08U at_st_trav = 0;
+	INT08U in_st_body = 0;
+	INT08U in_rack_2d = 0;
+	INT08U st_eats_rack = 0;
+	INT08U independent_st_zone = 0;
+	INT08U use_levels = 0;
 	INT08U st_side;
+	INT08U st_hit = 0;
 	INT32S st_lift;
+	INT32S lift_tol;
 
 	(void)has_goods;
 
@@ -616,6 +654,7 @@ INT08U RackSetting_StepLevel(INT08U side, INT08U forward, INT32S cur_level_pos, 
 	side &= 1;
 	if(trav_tol < 0)
 		trav_tol = -trav_tol;
+	lift_tol = trav_tol;		/* 호출부가 승강 tol 을 안 넘기면 주행 tol 과 동일 폭 */
 
 	for(i = 0; i < Rack.Station_Count; i++)
 	{
@@ -624,21 +663,30 @@ INT08U RackSetting_StepLevel(INT08U side, INT08U forward, INT32S cur_level_pos, 
 			continue;
 		if(Abs_Diff(Rack.st[i].InPosition.TravPos, cur_trav_pos) <= trav_tol)
 		{
-			on_station_column = 1;
+			at_st_trav = 1;
 			break;
 		}
 	}
+
+	in_st_body = Abs_In_Station_Occupy_Side(side, cur_trav_pos, cur_level_pos, &st_hit);
+	in_rack_2d = Abs_In_Rack_2D(side, cur_trav_pos, cur_level_pos);
+	if(at_st_trav || in_st_body)
+		st_eats_rack = Station_Column_Overlaps_Rack(side, cur_trav_pos, trav_tol);
+
+	/* 비간섭: St 주행(또는 몸통)에 있으면서 랙 2D·점유겹침 없음 → 레벨 안 봄 */
+	independent_st_zone = ((at_st_trav || in_st_body) && !st_eats_rack && !in_rack_2d);
+	use_levels = !independent_st_zone;
 
 	a = Rack.Alignment_Level[side];
 	n = Rack.Alignment_Level_Point_Count[side];
 	for(i = 0; i < n; i++)
 	{
-		if(on_station_column)
+		if(a[i].KIND == KIND_STATION)
 		{
-			/* 스테이션 열: 같은 Trav 의 스테이션 높이만 */
-			if(a[i].KIND != KIND_STATION)
-				continue;
 			if((a[i].ID == 0) || (a[i].ID > Rack.Station_Count))
+				continue;
+			st_side = (Rack.st[a[i].ID - 1].ForkDepth < 0) ? LEFT : RIGHT;
+			if(st_side != side)
 				continue;
 			if(Abs_Diff(Rack.st[a[i].ID - 1].InPosition.TravPos, cur_trav_pos) > trav_tol)
 				continue;
@@ -646,17 +694,20 @@ INT08U RackSetting_StepLevel(INT08U side, INT08U forward, INT32S cur_level_pos, 
 			Step_Pick(forward, cur_level_pos, margin, st_lift,
 					  a[i].ID, KIND_STATION, &found, &best_pos, &best_id, &best_kind);
 		}
-		else
+		else if(a[i].KIND == KIND_LEVEL)
 		{
-			/* 베이 열: 랙 레벨만 */
-			if(a[i].KIND != KIND_LEVEL)
+			if(!use_levels)
 				continue;
-			if(Is_Prohibited(side, bay_no, (INT08U)a[i].ID))
+			if((bay_no != 0) && Is_Prohibited(side, bay_no, (INT08U)a[i].ID))
+				continue;
+			/* 이 Trav 열에서만 St/금지가 먹인 레벨 스킵 — Bay2 열로 전파 안 함 */
+			if(Level_Lift_Eaten_At_Trav(side, (INT08U)a[i].ID, cur_trav_pos, trav_tol))
 				continue;
 			Step_Pick(forward, cur_level_pos, margin, a[i].POSITION + offset, a[i].ID, KIND_LEVEL,
 					  &found, &best_pos, &best_id, &best_kind);
 		}
 	}
+	(void)lift_tol;
 	if((Rack.Level_Start != 0) && (Rack.Level_End != 0))
 	{
 		Step_Pick(forward, cur_level_pos, margin, Rack.Level_Start, 0, KIND_NONE, &found, &best_pos, &best_id, &best_kind);
@@ -858,6 +909,127 @@ static INT08U Level_Cell_Relation(INT08U side, INT16U level, INT32S st_lo, INT32
 	if((level == 0) || (level > Rack.Level_Count))
 		return 0;
 	return Cell_Relation(Rack.Level_Position[side & 1], Rack.Level_Count, level - 1, st_lo, st_hi);
+}
+
+/* 261210_PCE — 이 Trav 열에서만: St 승강점유가 레벨을 먹으면 1
+ *  (St1 열의 섞인 줄 ≠ Bay2 열. Bay2 는 St 주행침범 없으면 레벨 1~N 그대로) */
+static INT08U Level_Lift_Eaten_At_Trav(INT08U side, INT08U level, INT32S cur_trav, INT32S trav_tol)
+{
+	INT08U i;
+	INT08U st_side;
+	INT08U trav_hit;
+
+	side &= 1;
+	if((level == 0) || (level > Rack.Level_Count))
+		return 0;
+	if(trav_tol < 0)
+		trav_tol = -trav_tol;
+
+	for(i = 0; i < Rack.Station_Count; i++)
+	{
+		st_side = (Rack.st[i].ForkDepth < 0) ? LEFT : RIGHT;
+		if(st_side != side)
+			continue;
+
+		trav_hit = 0;
+		if(Abs_Diff(Rack.st[i].InPosition.TravPos, cur_trav) <= trav_tol)
+			trav_hit = 1;
+		else if(SdimRange[i].Valid &&
+				(cur_trav >= SdimRange[i].TravStart) && (cur_trav <= SdimRange[i].TravEnd))
+			trav_hit = 1;
+		if(!trav_hit)
+			continue;
+
+		if(!SdimRange[i].Valid)
+			continue;
+		if(Level_Cell_Relation(side, level, SdimRange[i].LiftStart, SdimRange[i].LiftEnd) == 1)
+			return 1;
+	}
+	return 0;
+}
+
+/* 지금 Trav 열 St 가 어느 베이든 주행점유로 먹으면 1 */
+static INT08U Station_Column_Overlaps_Rack(INT08U side, INT32S cur_trav_pos, INT32S trav_tol)
+{
+	INT16U i, b;
+	INT08U st_side;
+	INT32S lo, hi;
+
+	side &= 1;
+	for(i = 0; i < Rack.Station_Count; i++)
+	{
+		st_side = (Rack.st[i].ForkDepth < 0) ? LEFT : RIGHT;
+		if(st_side != side)
+			continue;
+		if(Abs_Diff(Rack.st[i].InPosition.TravPos, cur_trav_pos) > trav_tol)
+			continue;
+
+		if(SdimRange[i].Valid)
+		{
+			lo = SdimRange[i].TravStart;
+			hi = SdimRange[i].TravEnd;
+		}
+		else
+		{
+			lo = Rack.st[i].InPosition.TravPos;
+			hi = lo;
+		}
+
+		for(b = 1; b <= Rack.Bay_Count; b++)
+		{
+			if(Bay_Cell_Relation(side, b, lo, hi) == 1)
+				return 1;
+		}
+	}
+	return 0;
+}
+
+/* 주행·승강 동시: 점이 어느 베이칸∩레벨칸 안에 있으면 1 (랙 2D) */
+static INT08U Abs_In_Rack_2D(INT08U side, INT32S trav_mm, INT32S lift_mm)
+{
+	INT16U b;
+	INT08U lv;
+	INT08U bay_hit;
+
+	side &= 1;
+	for(b = 1; b <= Rack.Bay_Count; b++)
+	{
+		if(Bay_Cell_Relation(side, b, trav_mm, trav_mm) != 1)
+			continue;
+		bay_hit = 1;
+		(void)bay_hit;
+		for(lv = 1; lv <= Rack.Level_Count; lv++)
+		{
+			if(Level_Cell_Relation(side, lv, lift_mm, lift_mm) == 1)
+				return 1;
+		}
+	}
+	return 0;
+}
+
+/* 주행·승강 동시: 점이 St FROM~TO 몸통 안이면 1 */
+static INT08U Abs_In_Station_Occupy_Side(INT08U side, INT32S trav_mm, INT32S lift_mm, INT08U* st_no)
+{
+	INT08U i;
+
+	if(st_no)
+		*st_no = 0;
+	side &= 1;
+	for(i = 0; i < Rack.Station_Count; i++)
+	{
+		if(!SdimRange[i].Valid)
+			continue;
+		if(SdimRange[i].Side != side)
+			continue;
+		if((trav_mm < SdimRange[i].TravStart) || (trav_mm > SdimRange[i].TravEnd))
+			continue;
+		if((lift_mm < SdimRange[i].LiftStart) || (lift_mm > SdimRange[i].LiftEnd))
+			continue;
+		if(st_no)
+			*st_no = (INT08U)(i + 1);
+		return 1;
+	}
+	return 0;
 }
 
 // Sdim + Vexi 스테이션 좌표 -> 점유 구간 계산 (RackSetting_Init 이후, 저장 후에 호출)

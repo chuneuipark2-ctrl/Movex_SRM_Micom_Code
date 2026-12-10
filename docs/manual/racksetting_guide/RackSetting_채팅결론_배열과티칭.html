@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RackSetting — 배열·수동·티칭 결론 (쉬운 설명)</title>
+<style>
+  :root {
+    --bg: #f6f4ef; --card: #fff; --ink: #1c1c1c; --muted: #5a5a5a; --line: #d8d2c6;
+    --st: #c45c26; --bay: #2f6f8f; --lv: #3d7a4a; --pro: #7a3a3a; --skip: #9a9080;
+    --warn: #8a5a00; --ok: #1f6b3a; --rail: #e8e2d6;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; color: var(--ink); background: var(--bg); line-height: 1.55; font-size: 16px; }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 28px 20px 64px; }
+  h1 { font-size: 1.55rem; margin: 0 0 8px; }
+  h2 { font-size: 1.2rem; margin: 36px 0 12px; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.05rem; margin: 20px 0 8px; }
+  p { margin: 0 0 12px; }
+  .lead { color: var(--muted); margin-bottom: 18px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin: 14px 0; }
+  .note { background: #fff8e8; border: 1px solid #ead9a8; border-radius: 10px; padding: 12px 14px; color: var(--warn); margin: 14px 0; }
+  .okbox { background: #eef8f0; border: 1px solid #b9dcc2; border-radius: 10px; padding: 12px 14px; color: var(--ok); margin: 14px 0; }
+  .warnbox { background: #fceeee; border: 1px solid #e0b4b4; border-radius: 10px; padding: 12px 14px; color: var(--pro); margin: 14px 0; }
+  ol.steps { padding-left: 1.25rem; } ol.steps li { margin: 8px 0; }
+  table.simple { width: 100%; border-collapse: collapse; font-size: 0.92rem; background: var(--card); }
+  table.simple th, table.simple td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  table.simple th { background: #efeae1; }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; color: #fff; }
+  .tag-st { background: var(--st); } .tag-bay { background: var(--bay); } .tag-lv { background: var(--lv); }
+  .tag-pro { background: var(--pro); } .tag-skip { background: var(--skip); }
+  .rail-title { font-weight: 700; margin: 8px 0 10px; }
+  .rail { background: var(--rail); border-radius: 10px; padding: 22px 12px 14px; overflow-x: auto; }
+  .rail-track { display: flex; align-items: flex-end; min-width: 560px; height: 78px; border-bottom: 4px solid #9a9080; }
+  .node { flex: 0 0 auto; text-align: center; margin-right: 8px; min-width: 52px; }
+  .node .dot { width: 14px; height: 14px; border-radius: 50%; margin: 0 auto 6px; border: 2px solid #fff; box-shadow: 0 0 0 2px currentColor; }
+  .node .lbl { font-size: 0.72rem; font-weight: 700; line-height: 1.25; }
+  .node .mm { font-size: 0.68rem; color: var(--muted); }
+  .node.st { color: var(--st); } .node.bay { color: var(--bay); } .node.pro { color: var(--pro); opacity: 0.55; text-decoration: line-through; }
+  .arrow-row { margin-top: 6px; font-size: 0.78rem; color: var(--muted); }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 760px) { .cols { grid-template-columns: 1fr; } }
+  .cols3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+  @media (max-width: 900px) { .cols3 { grid-template-columns: 1fr; } }
+  .shaft { background: var(--rail); border-radius: 10px; padding: 14px; }
+  .shaft h4 { margin: 0 0 10px; font-size: 0.92rem; }
+  /* 아래 = 1레벨, 위 = 끝레벨 (column-reverse 없음: DOM 순서를 아래→위로 쌓으려면 flex-direction:column + 1레벨을 먼저) */
+  .shaft-stack { display: flex; flex-direction: column; gap: 8px; }
+  .shaft-stack .hint-bottom { font-size: 0.72rem; color: var(--muted); text-align: center; margin-bottom: 4px; }
+  .shaft-stack .hint-top { font-size: 0.72rem; color: var(--muted); text-align: center; margin-top: 4px; }
+  .slot { border-radius: 8px; padding: 10px 12px; color: #fff; font-weight: 700; font-size: 0.88rem; }
+  .slot small { display: block; font-weight: 500; opacity: 0.92; font-size: 0.75rem; }
+  .slot.st { background: var(--st); } .slot.lv { background: var(--lv); }
+  .slot.pro { background: var(--pro); opacity: 0.85; }
+  .slot.skip { background: transparent; color: var(--muted); border: 1px dashed #b5ad9e; font-weight: 500; }
+  .crane { margin-top: 10px; font-size: 0.84rem; color: var(--muted); }
+  code { font-family: Consolas, monospace; background: #efeae1; padding: 1px 5px; border-radius: 4px; font-size: 0.9em; }
+  .kbd { display: inline-block; min-width: 1.5em; text-align: center; background: #2b2b2b; color: #fff; border-radius: 4px; padding: 2px 6px; font-size: 0.85rem; margin-right: 4px; }
+  footer { margin-top: 40px; font-size: 0.85rem; color: var(--muted); }
+  .case-id { font-weight: 700; color: var(--bay); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>RackSetting — 배열·수동·티칭 결론</h1>
+<p class="lead">
+  이 채팅에서 맞춘 공통 로직 설명서. 어려운 말 없이, <strong>경우 수</strong>와 <strong>그림</strong> 위주.<br>
+  레벨 그림은 항상 <strong>아래 = 1레벨</strong>, <strong>위 = 끝 레벨</strong>. · 2026-12-10
+</p>
+
+<div class="okbox">
+  <strong>한 세트로 기억할 것</strong><br>
+  ① 랙 = 가로·세로 티칭 전부(2차원 지도). St = 서는 점 + (있으면) FROM~TO 영역.<br>
+  ② 영역 판별로 오름차순 배열을 자동 생성 (주행 / 승강).<br>
+  ③ 배열을 따라가며 <strong>지금 맥락</strong>에서 막힌 칸만 스킵 (금지·St 점유 = 베이×레벨 칸).<br>
+  ④ <strong>승강 후보</strong>는 지금 <strong>주행 열</strong>마다 다를 수 있다.<br>
+  ⑤ <strong>주행 후보</strong>는 지금 <strong>레벨</strong>마다 다를 수 있다.<br>
+  ⑥ St와 랙이 영역을 안 겹치면 → 주행·승강을 <strong>같이</strong> 봐서 St 구역 / 랙 구역을 나눈다.
+</div>
+
+<!-- ========== 데모 지도 ========== -->
+<h2>0. 데모 라인 숫자 (참고)</h2>
+<div class="card">
+  <table class="simple">
+    <tr><th>이름</th><th>Depth</th><th>주행</th><th>승강</th><th>쪽</th></tr>
+    <tr><td>St1</td><td>−1200</td><td>1000</td><td>1000</td><td>왼쪽</td></tr>
+    <tr><td>St2</td><td>+1220</td><td>1000</td><td>1000</td><td>오른쪽</td></tr>
+    <tr><td>St3</td><td>−1200</td><td>25200</td><td>1000</td><td>왼쪽</td></tr>
+    <tr><td>Bay1…16</td><td>—</td><td>2840…23792</td><td>—</td><td>좌=우 같음</td></tr>
+    <tr><td>레벨</td><td>—</td><td>—</td><td>≈1000 / 3000 / 5000</td><td>—</td></tr>
+  </table>
+  <p style="margin:10px 0 0">데모에서 St3는 주행으로만 간다. St1과 Lift가 같아도 Trav가 다르다.</p>
+</div>
+
+<!-- ========== 배열 뼈대 ========== -->
+<h2>1. 오름차순 배열 뼈대 (자동)</h2>
+<div class="card">
+  <div class="rail-title">왼쪽 주행 줄 예 (작은 mm → 큰 mm)</div>
+  <div class="rail">
+    <div class="rail-track">
+      <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St1</span></div><div class="mm">1000</div></div>
+      <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B1</div><div class="mm">2840</div></div>
+      <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">…</div><div class="mm">B16</div></div>
+      <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St3</span></div><div class="mm">25200</div></div>
+    </div>
+    <div class="arrow-row">저속 전진 → 다음 점 (막힌 베이만 그때그때 스킵)</div>
+  </div>
+</div>
+<div class="card">
+  <div class="rail-title">승강 줄 뼈대 예 (아래=1레벨 … 위=끝)</div>
+  <div class="shaft" style="max-width:280px">
+    <div class="shaft-stack">
+      <div class="hint-bottom">↓ 바닥 · 1레벨</div>
+      <div class="slot lv">레벨 1 <small>≈ 1000</small></div>
+      <div class="slot st">St (같은 높이면 여기 끼어듦)</div>
+      <div class="slot lv">레벨 2 <small>≈ 3000</small></div>
+      <div class="slot lv">레벨 3 <small>≈ 5000 · 끝</small></div>
+      <div class="hint-top">↑ 천장 · 끝 레벨</div>
+    </div>
+  </div>
+  <p class="crane">실제 수동 후보는 이 뼈대에서 <strong>지금 주행·지금 레벨</strong>에 맞게 골라 쓴다.</p>
+</div>
+
+<!-- ========== 경우 수: 주행 ========== -->
+<h2>2. 주행 수동 — 경우 수 (지금 레벨마다 다를 수 있음)</h2>
+<p>막는 단위는 <strong>베이 × 레벨 칸</strong>. 그래서 같은 뼈대라도 레벨이 바뀌면 후보가 달라진다.</p>
+
+<div class="cols">
+  <div class="card">
+    <div class="case-id">경우 A · 1레벨에서 주행</div>
+    <p>St·금지가 1레벨 칸을 안 먹으면:</p>
+    <div class="rail">
+      <div class="rail-track" style="min-width:420px">
+        <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B1</div></div>
+        <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B2</div></div>
+        <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B3</div></div>
+        <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B4</div></div>
+        <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B5</div></div>
+        <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B6</div></div>
+      </div>
+      <div class="arrow-row">B1 → B2 → B3 → B4 → B5 → B6</div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="case-id">경우 B · 2레벨에서 주행</div>
+    <p>2레벨에서 St1이 B4·B5를 먹고, St 티칭점이 그 사이면:</p>
+    <div class="rail">
+      <div class="rail-track" style="min-width:420px">
+        <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B1</div></div>
+        <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B2</div></div>
+        <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B3</div></div>
+        <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St1</span></div></div>
+        <div class="node pro"><div class="dot" style="background:var(--pro)"></div><div class="lbl">B4·5<br>스킵</div></div>
+        <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B6</div></div>
+      </div>
+      <div class="arrow-row">B1 → B2 → B3 → St1 → B6</div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="case-id">경우 C · St가 Bay1~2를 통째로 먹음 (그 레벨에서)</div>
+  <div class="rail">
+    <div class="rail-track" style="min-width:360px">
+      <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St1</span></div></div>
+      <div class="node pro"><div class="dot" style="background:var(--pro)"></div><div class="lbl">B1·2 스킵</div></div>
+      <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B3</div></div>
+    </div>
+    <div class="arrow-row">St1 티칭점 → (B1·B2 스킵) → B3</div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="case-id">경우 D · 좌 / 우</div>
+  <p>Depth − = 왼쪽 줄, Depth + = 오른쪽 줄. 데모 St1(좌)·St2(우)는 같은 1000/1000이어도 줄이 갈라진다.</p>
+</div>
+
+<div class="card">
+  <div class="case-id">경우 E · 금지랙만 (St 점유 없음)</div>
+  <p>VEXI 금지로 “이 행·베이·레벨 칸 쓰지 마” → 그 <strong>레벨에서 주행</strong>할 때 해당 베이만 스킵. 다른 레벨 주행에는 안 옮길 수 있음(칸 단위).</p>
+</div>
+
+<!-- ========== 경우 수: 승강 ========== -->
+<h2>3. 승강 수동 — 경우 수 (지금 주행 열마다 다를 수 있음)</h2>
+<p>그림은 모두 <strong>아래=1레벨, 위=끝</strong>.</p>
+
+<div class="cols3">
+  <div class="shaft">
+    <h4><span class="case-id">경우 F</span><br>순수 랙 열 (Bay2 등)<br><small style="font-weight:500;color:var(--muted)">St가 이 주행을 안 먹음</small></h4>
+    <div class="shaft-stack">
+      <div class="hint-bottom">↓ 1레벨</div>
+      <div class="slot lv">레벨 1</div>
+      <div class="slot lv">레벨 2</div>
+      <div class="slot lv">레벨 3</div>
+      <div class="slot lv">레벨 4</div>
+      <div class="slot lv">레벨 5 · 끝</div>
+      <div class="hint-top">↑ 끝</div>
+    </div>
+    <p class="crane">저속 상승: 1→2→3→4→5 (막힌 칸만 스킵)</p>
+  </div>
+
+  <div class="shaft">
+    <h4><span class="case-id">경우 G</span><br>St1 주행 열 · 랙과 비간섭<br><small style="font-weight:500;color:var(--muted)">예: St 950~1050, Bay1은 3000대</small></h4>
+    <div class="shaft-stack">
+      <div class="hint-bottom">↓ 아래</div>
+      <div class="slot st">St1 · Lift 1000</div>
+      <div class="slot skip">랙 레벨 → 이 열에 기둥 없음 · 안 섬</div>
+      <div class="slot st">같은 Trav 위층 St (있으면)</div>
+      <div class="hint-top">↑ 위</div>
+    </div>
+    <p class="crane">주행·승강 같이 봐서 St 구역 → 같은 Trav St만</p>
+  </div>
+
+  <div class="shaft">
+    <h4><span class="case-id">경우 H</span><br>St1 주행 열 · 섞임<br><small style="font-weight:500;color:var(--muted)">금지 + St 점유 + 랙</small></h4>
+    <div class="shaft-stack">
+      <div class="hint-bottom">↓ 1레벨</div>
+      <div class="slot lv">레벨 1 · 랙</div>
+      <div class="slot pro">레벨 2 · 금지 → 스킵</div>
+      <div class="slot st">레벨 3 자리 · St3 (점유)</div>
+      <div class="slot lv">레벨 4 · 실제 랙 · 끝</div>
+      <div class="hint-top">↑ 끝</div>
+    </div>
+    <p class="crane">이 줄은 <strong>St1 Trav에서만</strong>. Bay2로 안 감</p>
+  </div>
+</div>
+
+<div class="card">
+  <div class="case-id">경우 I · 같은 Trav에 St만 높이 다름 (랙 점유 없음)</div>
+  <p>St 아래층 Lift1000, St 위층 Lift4000 → 상승 시 중간 랙 레벨 안 보고 St→St.</p>
+</div>
+
+<div class="card">
+  <div class="case-id">경우 J · 포크 진출 중 승강 (스테이션)</div>
+  <p>센터 저속 줄과 다름. 그 St의 상·하 Offset 높이만 (입출고 높이).</p>
+</div>
+
+<div class="note">
+  <strong>경우 H vs F</strong><br>
+  St1 열에서 본 “금지·St3·랙” 섞인 줄이 Bay2에 그대로 보이면 안 된다.
+  Bay2이고 St가 그 주행을 안 먹었으면 경우 F처럼 레벨 순서만.
+</div>
+
+<!-- ========== 구역 판별 ========== -->
+<h2>4. 구역 판별 (주행·승강 동시)</h2>
+<table class="simple">
+  <tr><th>판별</th><th>뜻</th><th>승강에서</th></tr>
+  <tr>
+    <td>St 몸통 안<br>(Trav+Lift가 FROM~TO 안)</td>
+    <td>스테이션 영역</td>
+    <td>겹침 없으면 St끼리 / 겹치면 그 열 섞인 줄</td>
+  </tr>
+  <tr>
+    <td>랙 2D 칸 안<br>(어느 베이칸∩레벨칸)</td>
+    <td>랙 영역</td>
+    <td>레벨(+그 열 St) · 금지·점유 스킵</td>
+  </tr>
+  <tr>
+    <td>St 점유 ∩ 랙 칸 = 없음</td>
+    <td>비간섭 (데모 St1 vs Bay1)</td>
+    <td>멀리 있는 베이 레벨 안 봄</td>
+  </tr>
+  <tr>
+    <td>St 점유 ∩ 랙 칸 = 있음</td>
+    <td>침범·끼어듦</td>
+    <td>그 Trav 열에서 St↔레벨 섞임 + 스킵</td>
+  </tr>
+</table>
+
+<!-- ========== 화면 ========== -->
+<h2>5. 화면에 뭐가 보이나</h2>
+<table class="simple">
+  <tr><th>상황</th><th>표시</th></tr>
+  <tr><td>스테이션 인식</td><td>St 번호만. Bay/Level/Row = 0 (예전과 같음)</td></tr>
+  <tr><td>랙 칸</td><td>Row + Bay + Level</td></tr>
+</table>
+
+<!-- ========== VEXI 점 ========== -->
+<h2>6. VEXI 스테이션 “점” 티칭</h2>
+<div class="card">
+  <table class="simple">
+    <tr><th>칸</th><th>뜻</th><th>데모</th></tr>
+    <tr><td>Depth</td><td>− 왼쪽 / + 오른쪽</td><td>St1 −1200, St2 +1220, St3 −1200</td></tr>
+    <tr><td>주행·승강</td><td>서는 기준점</td><td>St1·2 = 1000/1000, St3 = 25200/1000</td></tr>
+    <tr><td>상승/하강 Offset</td><td>작업 위·아래 높이</td><td>+150 / −20 → 상≈1150, 하≈980</td></tr>
+  </table>
+</div>
+
+<!-- ========== Debug ========== -->
+<h2>7. Debug로 스테이션 “몸통(FROM~TO)” — 꼼꼼히</h2>
+<div class="note">
+  랙 칸과 <strong>겹칠 때</strong> 넣는다. 안 겹치면(데모 St1 vs Bay1) 안 넣어도 Bay를 안 먹는다.<br>
+  주행·승강 <strong>둘 다</strong> 넣어야 점유로 인정.
+</div>
+<div class="card">
+  <p><strong>준비:</strong> Setup 모드 (Force 아님) · Vexi → D.Debug → Developer · 칸마다 [제어]</p>
+  <table class="simple">
+    <tr><th>칸</th><th>값</th><th>일</th></tr>
+    <tr><td><span class="kbd">4</span></td><td><code>1000+St번호</code></td><td>편집 시작 · St1=<code>1001</code></td></tr>
+    <tr><td><span class="kbd">5</span></td><td>0=주행 · 1=승강 · 2=점유삭제</td><td>축</td></tr>
+    <tr><td><span class="kbd">6</span></td><td>시작 mm</td><td>FROM</td></tr>
+    <tr><td><span class="kbd">7</span></td><td>끝 mm</td><td>TO → 저장</td></tr>
+  </table>
+  <ol class="steps">
+    <li><span class="kbd">4</span> <code>1001</code> → [제어]</li>
+    <li>주행: <span class="kbd">5</span>=0 → [제어] → <span class="kbd">6</span>시작 → [제어] → <span class="kbd">7</span>끝 → [제어]</li>
+    <li>승강: <span class="kbd">5</span>=1 → 같이 반복</li>
+    <li>끝: <span class="kbd">4</span>에 0 또는 9300 → [제어]</li>
+  </ol>
+  <ul>
+    <li>시작·끝 뒤바뀌어도 됨. 시작=끝이면 저장 안 함.</li>
+    <li>7번 후 축/시작 비움 → 다음엔 5·6부터.</li>
+    <li>10분 방치 또는 Setup 종료 → 편집 끝.</li>
+    <li>좌우는 Depth 부호 그대로.</li>
+  </ul>
+</div>
+
+<!-- ========== 금지랙 ========== -->
+<h2>8. 금지랙은 언제?</h2>
+<div class="card">
+  <p><strong>쓸 때:</strong> 파손·공사·운영상 “이 칸 쓰지 마” (행·베이·레벨 칸).</p>
+  <p><strong>말 때:</strong></p>
+  <ul>
+    <li>St 앞 공중에 기둥 없음 → 금지로 공기 막지 말 것 (구역 로직)</li>
+    <li>St가 랙을 덮음 → Debug FROM~TO 점유</li>
+    <li>금지만으로 St 흉내 → 비추천</li>
+  </ul>
+  <table class="simple">
+    <tr><th>상황</th><th>무엇</th></tr>
+    <tr><td>St가 Bay3~5를 가림</td><td>Debug 점유</td></tr>
+    <tr><td>Bay7 Lv2만 파손</td><td>금지랙</td></tr>
+    <tr><td>St1과 랙 안 겹침 (데모)</td><td>점유·금지 없어도 됨</td></tr>
+    <tr><td>같은 Trav에 St 두 층</td><td>점 티칭 + 승강 줄</td></tr>
+  </table>
+</div>
+
+<!-- ========== 플래그 ========== -->
+<h2>9. 테스트 스위치 (지금은 ON)</h2>
+<div class="warnbox">
+  <code>TEST_PCE_RACKSETTING = 1</code> — RackSetting 경로<br>
+  <code>TEST_PCE_STATION_SDIM_FORCE = 1</code> — St1~3 FROM/TO 코드 강제 주입<br>
+  <strong>현장 나가기 전 FORCE는 0.</strong>
+</div>
+
+<!-- ========== 한눈에 ========== -->
+<h2>10. 수동 기대 — 한눈에</h2>
+<table class="simple">
+  <tr><th>조작</th><th>기대</th></tr>
+  <tr><td>St1 · 저속 주행 전진</td><td>그 레벨 기준 다음 점 (먹힌 베이 스킵 · St 통과 가능)</td></tr>
+  <tr><td>1레벨 vs 2레벨 주행</td><td>후보 줄이 달라질 수 있음 (경우 A/B)</td></tr>
+  <tr><td>St1 · 저속 승강 (센터)</td><td>그 Trav 열 줄 (경우 G 또는 H). Bay2 줄 아님</td></tr>
+  <tr><td>Bay2 · 저속 승강</td><td>레벨 순서 (경우 F). St1 열 섞임 아님</td></tr>
+  <tr><td>포크 진출 · St</td><td>상·하 Offset만</td></tr>
+</table>
+
+<footer>
+  파일: <code>docs/manual/racksetting_guide/RackSetting_채팅결론_배열과티칭.html</code><br>
+  브라우저로 열기 · 인쇄 → PDF 가능.<br>
+  레벨 그림 약속: <strong>아래 = 1레벨</strong>, <strong>위 = 끝 레벨</strong>.
+</footer>
+
+</div>
+</body>
+</html>
