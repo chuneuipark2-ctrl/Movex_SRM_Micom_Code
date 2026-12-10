@@ -44,9 +44,8 @@
   @media (max-width: 900px) { .cols3 { grid-template-columns: 1fr; } }
   .shaft { background: var(--rail); border-radius: 10px; padding: 14px; }
   .shaft h4 { margin: 0 0 10px; font-size: 0.92rem; }
-  /* 아래 = 1레벨, 위 = 끝레벨 (column-reverse 없음: DOM 순서를 아래→위로 쌓으려면 flex-direction:column + 1레벨을 먼저) */
-  /* DOM은 1→끝 순서, column-reverse 로 화면은 아래=1 · 위=끝 */
-  .shaft-stack { display: flex; flex-direction: column-reverse; gap: 8px; }
+  /* 화면 = DOM 위→아래. 위=끝레벨, 아래=1레벨 (숫자 큰 칸을 위에 둠) */
+  .shaft-stack { display: flex; flex-direction: column; gap: 8px; }
   .shaft .label-up { font-size: 0.72rem; color: var(--muted); text-align: center; margin-bottom: 6px; }
   .shaft .label-down { font-size: 0.72rem; color: var(--muted); text-align: center; margin-top: 6px; }
   .slot { border-radius: 8px; padding: 10px 12px; color: #fff; font-weight: 700; font-size: 0.88rem; }
@@ -113,10 +112,10 @@
   <div class="shaft" style="max-width:280px">
     <div class="label-up">↑ 위 · 끝 레벨</div>
     <div class="shaft-stack">
-      <div class="slot lv">레벨 1 <small>≈ 1000</small></div>
-      <div class="slot st">St (같은 높이면 여기 끼어듦)</div>
-      <div class="slot lv">레벨 2 <small>≈ 3000</small></div>
       <div class="slot lv">레벨 3 <small>≈ 5000 · 끝</small></div>
+      <div class="slot lv">레벨 2 <small>≈ 3000</small></div>
+      <div class="slot st">St (같은 높이면 여기 끼어듦)</div>
+      <div class="slot lv">레벨 1 <small>≈ 1000</small></div>
     </div>
     <div class="label-down">↓ 아래 · 1레벨</div>
   </div>
@@ -191,11 +190,11 @@
     <h4><span class="case-id">경우 F</span><br>순수 랙 열 (Bay2 등)<br><small style="font-weight:500;color:var(--muted)">St가 이 주행을 안 먹음</small></h4>
     <div class="label-up">↑ 위 · 끝</div>
     <div class="shaft-stack">
-      <div class="slot lv">레벨 1</div>
-      <div class="slot lv">레벨 2</div>
-      <div class="slot lv">레벨 3</div>
-      <div class="slot lv">레벨 4</div>
       <div class="slot lv">레벨 5 · 끝</div>
+      <div class="slot lv">레벨 4</div>
+      <div class="slot lv">레벨 3</div>
+      <div class="slot lv">레벨 2</div>
+      <div class="slot lv">레벨 1</div>
     </div>
     <div class="label-down">↓ 아래 · 1레벨</div>
     <p class="crane">저속 상승: 아래(1) → 위(5) (막힌 칸만 스킵)</p>
@@ -205,9 +204,9 @@
     <h4><span class="case-id">경우 G</span><br>St1 주행 열 · 랙과 비간섭<br><small style="font-weight:500;color:var(--muted)">예: St 950~1050, Bay1은 3000대</small></h4>
     <div class="label-up">↑ 위</div>
     <div class="shaft-stack">
-      <div class="slot st">St1 · Lift 1000 (아래층)</div>
-      <div class="slot skip">랙 레벨 → 이 열에 기둥 없음 · 안 섬</div>
       <div class="slot st">같은 Trav 위층 St (있으면)</div>
+      <div class="slot skip">랙 레벨 → 이 열에 기둥 없음 · 안 섬</div>
+      <div class="slot st">St1 · Lift 1000 (아래층)</div>
     </div>
     <div class="label-down">↓ 아래</div>
     <p class="crane">주행·승강 같이 봐서 St 구역 → 같은 Trav St만</p>
@@ -217,10 +216,10 @@
     <h4><span class="case-id">경우 H</span><br>St1 주행 열 · 섞임<br><small style="font-weight:500;color:var(--muted)">금지 + St 점유 + 랙</small></h4>
     <div class="label-up">↑ 위 · 끝</div>
     <div class="shaft-stack">
-      <div class="slot lv">레벨 1 · 랙</div>
-      <div class="slot pro">레벨 2 · 금지 → 스킵</div>
-      <div class="slot st">레벨 3 자리 · St3 (점유)</div>
       <div class="slot lv">레벨 4 · 실제 랙 · 끝</div>
+      <div class="slot st">레벨 3 자리 · St3 (점유)</div>
+      <div class="slot pro">레벨 2 · 금지 → 스킵</div>
+      <div class="slot lv">레벨 1 · 랙</div>
     </div>
     <div class="label-down">↓ 아래 · 1레벨</div>
     <p class="crane">이 줄은 <strong>St1 Trav에서만</strong>. Bay2로 안 감</p>
