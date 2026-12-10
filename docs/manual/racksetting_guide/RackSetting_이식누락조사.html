@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>RackSetting 이식 누락·차이 조사</title>
+<style>
+@page { size: A4; margin: 12mm; }
+* { box-sizing: border-box; }
+body {
+  font-family: "Malgun Gothic", "Noto Sans KR", sans-serif;
+  font-size: 10pt; line-height: 1.55; color: #111;
+  max-width: 980px; margin: 0 auto; padding: 18px 20px 40px; word-break: keep-all;
+}
+h1 { font-size: 18pt; border-bottom: 3px solid #1e3a5f; padding-bottom: 8px; margin-bottom: 6px; }
+h2 { font-size: 13pt; margin-top: 28px; color: #0f3d5c;
+     border-left: 6px solid #0e7490; padding: 6px 10px; background: #f0f7fa; }
+h3 { font-size: 11pt; margin: 14px 0 6px; color: #1e293b; }
+.meta { color: #555; font-size: 9pt; margin-bottom: 14px; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 18px; }
+.badge {
+  display: inline-block; padding: 3px 10px; border-radius: 999px;
+  font-size: 9pt; font-weight: 700; color: #fff;
+}
+.badge.crit { background: #dc2626; }
+.badge.mid { background: #d97706; }
+.badge.ok { background: #16a34a; }
+.badge.new { background: #2563eb; }
+.badge.skip { background: #64748b; }
+.box {
+  padding: 10px 12px; margin: 10px 0; border-radius: 0 8px 8px 0;
+  border-left: 5px solid #2563eb; background: #eff6ff;
+}
+.box.r { border-color: #dc2626; background: #fef2f2; }
+.box.w { border-color: #d97706; background: #fffbeb; }
+.box.g { border-color: #16a34a; background: #f0fdf4; }
+table { width: 100%; border-collapse: collapse; margin: 8px 0 14px; font-size: 9pt; }
+th { background: #1e3a5f; color: #fff; padding: 7px 8px; text-align: left; vertical-align: top; }
+td { border: 1px solid #cbd5e1; padding: 7px 8px; vertical-align: top; }
+tr:nth-child(even) td { background: #f8fafc; }
+tr.crit td:first-child { box-shadow: inset 4px 0 0 #dc2626; }
+tr.mid td:first-child { box-shadow: inset 4px 0 0 #d97706; }
+tr.ok td:first-child { box-shadow: inset 4px 0 0 #16a34a; }
+code { font-family: Consolas, "D2Coding", monospace; font-size: 8.5pt;
+       background: #eef2f6; padding: 1px 4px; border-radius: 3px; }
+pre {
+  font-family: Consolas, "D2Coding", monospace; font-size: 8pt; line-height: 1.35;
+  background: #1e293b; color: #e2e8f0; padding: 10px 12px; border-radius: 6px;
+  white-space: pre-wrap; word-break: break-all;
+}
+.card {
+  border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; margin: 10px 0;
+  page-break-inside: avoid; background: #fff;
+}
+.card.crit { border-color: #fca5a5; background: #fff5f5; }
+.card.mid { border-color: #fcd34d; background: #fffbeb; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
+.grid2 > div { border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px; font-size: 9pt; }
+.old { background: #fff7ed; }
+.new { background: #f0fdf4; }
+.lbl { font-weight: 700; font-size: 8.5pt; color: #475569; margin-bottom: 4px; }
+.judge {
+  margin-top: 8px; padding: 6px 8px; background: #f1f5f9; border-radius: 6px; font-size: 9pt;
+}
+.judge label { margin-right: 14px; cursor: pointer; }
+.check-row td:last-child { white-space: nowrap; font-size: 8.5pt; color: #64748b; }
+summary { cursor: pointer; font-weight: 700; }
+@media print {
+  body { padding: 0; max-width: none; font-size: 9pt; }
+  .card, table { page-break-inside: avoid; }
+  .judge { display: none; }
+}
+</style>
+</head>
+<body>
+
+<h1>RackSetting 이식 누락·차이 조사표</h1>
+<p class="meta">
+목적: 원본(<code>Site_N</code> / <code>Check_Travel_Hoist_Position_State</code> / <code>Check_Fork_Out_Enable_State[_1|_2]</code>)
+대비 <code>RackSetting.c</code> + TEST=1 호출부에서 <b>빠진·축약·달라진</b> 로직을 한눈에 보고, 수정 여부를 판단한다.<br>
+범위: 포크 진출만이 아니라 위치번호·정위치·금지·수동 Step 주변까지.<br>
+작성: 코드 대조 조사 (펌웨어 수정 없음) · 경로
+<code>docs/manual/racksetting_guide/RackSetting_이식누락조사.html</code>
+</p>
+
+<div class="legend">
+  <span class="badge crit">심각 — 동작/알람 차이 가능</span>
+  <span class="badge mid">중 — 진단·부수·주변</span>
+  <span class="badge ok">대응됨 / 의도적 대체</span>
+  <span class="badge new">신규 보완(원본에 없음)</span>
+</div>
+
+<div class="box r">
+<strong>한 줄</strong>: 현재 TEST=1 경로는 <b>ForkOut_*_OK / PosFork1 번호·Position1</b> 위주로 맞춰 두었고,
+원본의 <b>Impossible→경고, Result 번호, mFEL/mFER=0, 싱글딥 DST else-NG, GT Bay 클리어, 스테이션 mm 재검사, Row별 금지, GT PosNo 세부</b>는
+빠졌거나 축약되어 있다. 아래 표의 “판단” 칸으로 고칠지 말지 찍으면 된다.
+</div>
+
+<h2>0. 판단용 총괄표</h2>
+<table>
+<tr>
+  <th style="width:4%">#</th>
+  <th style="width:8%">등급</th>
+  <th style="width:22%">항목</th>
+  <th>원본 → 현재</th>
+  <th style="width:18%">영향</th>
+  <th style="width:14%">판단 (인쇄 전용 메모)</th>
+</tr>
+
+<tr class="crit check-row">
+  <td>1</td><td><span class="badge crit">심각</span></td>
+  <td>Impossible → pgmEnv</td>
+  <td><code>FOUT_Impossible_Reason_L/R</code> 기록함 → <b>미기록</b></td>
+  <td>수동 포크 WARNING_CODE_3 사유 공백/잔존</td>
+  <td>□수정 □보류 □무시</td>
+</tr>
+<tr class="crit check-row">
+  <td>2</td><td><span class="badge crit">심각</span></td>
+  <td>Result_Code 번호</td>
+  <td>분기 1~50/100 → <b>없음</b></td>
+  <td>어느 분기로 OK/NG인지 추적 불가</td>
+  <td>□수정 □보류 □무시</td>
+</tr>
+<tr class="crit check-row">
+  <td>3</td><td><span class="badge crit">심각</span></td>
+  <td>ForkPosDepth mFEL/mFER==0</td>
+  <td>깊이 0이면 해당측 진출 불가 → <b>RackSetting 0건</b></td>
+  <td>미설정 방향인데 OK 가능</td>
+  <td>□수정 □보류 □무시</td>
+</tr>
+<tr class="crit check-row">
+  <td>4</td><td><span class="badge crit">심각</span></td>
+  <td>스테이션 싱글딥 DST</td>
+  <td>DST 둘 다 OFF여도 NG → <b>OFF면 OK</b></td>
+  <td>예전 막힘 → 신규 통과 가능</td>
+  <td>□수정 □보류 □무시</td>
+</tr>
+<tr class="crit check-row">
+  <td>5</td><td><span class="badge crit">심각</span></td>
+  <td>스테이션 시 Bay/Lv/Row 클리어</td>
+  <td>Travel_Hoist가 GT·몰드 등에서 0 → <b>Locate가 유지</b></td>
+  <td>금지/셀 입력 불일치</td>
+  <td>□수정 □보류 □무시</td>
+</tr>
+<tr class="crit check-row">
+  <td>6</td><td><span class="badge crit">심각</span></td>
+  <td>스테이션 진출 입력</td>
+  <td>Enable 안 mm 창 재검사 → <b>Position1 비트 선행</b></td>
+  <td>비트·mm 어긋나면 OK 차이</td>
+  <td>□수정 □보류 □무시</td>
+</tr>
+<tr class="crit check-row">
+  <td>7</td><td><span class="badge crit">심각</span></td>
+  <td>금지랙 Row</td>
+  <td>포크 위치별 Row 바꿔 검사 → <b>Row_ID 1회</b></td>
+  <td>더블딥 행 금지 불일치</td>
+  <td>□수정 □보류 □무시</td>
+</tr>
+<tr class="crit check-row">
+  <td>8</td><td><span class="badge crit">심각</span></td>
+  <td>GT State_1 세부</td>
+  <td>Fork_PosNo -2/0/1/2 분기 → <b>-1/1 deep만 조기 OK</b></td>
+  <td>GT 중간·deep2 차이</td>
+  <td>□수정 □보류 □무시</td>
+</tr>
+<tr class="crit check-row">
+  <td>9</td><td><span class="badge crit">심각</span></td>
+  <td>비 Auto/Manual</td>
+  <td>OK 유지 → <b>OK=0 강제</b></td>
+  <td>모드 전환 순간 더 빡셈</td>
+  <td>□수정 □보류 □무시</td>
+</tr>
+
+<tr class="mid check-row">
+  <td>10</td><td><span class="badge mid">중</span></td>
+  <td>Setup/Force 진단번호</td>
+  <td>Result=50, Impossible=NONE → OK만</td>
+  <td>진단만</td>
+  <td>□수정 □보류 □무시</td>
+</tr>
+<tr class="mid check-row">
+  <td>11</td><td><span class="badge mid">중</span></td>
+  <td>화물 플래그 소스</td>
+  <td>GoodsFlag_Or_MoveHome → Is_Exist_Goods(일부)</td>
+  <td>화물 판정 차이 가능</td>
+  <td>□수정 □보류 □무시</td>
+</tr>
+<tr class="mid check-row">
+  <td>12</td><td><span class="badge mid">중</span></td>
+  <td>InPos_Start/End · Station_Point</td>
+  <td>Site_N init 채움 → TEST=1 시 미실행</td>
+  <td>타 모듈이 이 값 쓰면 깨짐</td>
+  <td>□수정 □보류 □무시</td>
+</tr>
+<tr class="mid check-row">
+  <td>13</td><td><span class="badge mid">중</span></td>
+  <td>DEBUG_CTR 덤프</td>
+  <td>Site_N 있음 → 없음</td>
+  <td>현장 디버그</td>
+  <td>□수정 □보류 □무시</td>
+</tr>
+<tr class="mid check-row">
+  <td>14</td><td><span class="badge mid">중</span></td>
+  <td>주석 vs 실제</td>
+  <td>“Travel_Hoist 그대로” 주석 → 실제 Apply만</td>
+  <td>유지보수 오해 + #5 누락</td>
+  <td>□수정 □보류 □무시</td>
+</tr>
+<tr class="mid check-row">
+  <td>15</td><td><span class="badge mid">중</span></td>
+  <td>Row_ID 기본값</td>
+  <td>Site_8 좌1/우2·4 등과 완전 동일 아님</td>
+  <td>더블딥 행</td>
+  <td>□수정 □보류 □무시</td>
+</tr>
+</table>
+
+<h2>1. 심각 항목 상세 (원본 vs 현재)</h2>
+
+<div class="card crit">
+  <h3>#1 · <span class="badge crit">심각</span> Impossible → 경고 코드</h3>
+  <div class="grid2">
+    <div class="old"><div class="lbl">원본 Enable_State 끝</div>
+      <code>m_pgmEnv.FOUT_Impossible_Reason_L/R = s_Impossible_Code_*</code><br>
+      수동 포크: <code>Event_Warning_Code(WARNING_CODE_3, …)</code>
+    </div>
+    <div class="new"><div class="lbl">현재 CheckForkOutEnable</div>
+      OK 비트만 기록. 로컬 <code>imp</code>는 printf 정도.<br>
+      <b>pgmEnv 미기록</b>
+    </div>
+  </div>
+  <p class="judge">판단: <label>□수정</label><label>□보류</label><label>□무시</label> — 이유: ____________</p>
+</div>
+
+<div class="card crit">
+  <h3>#2 · <span class="badge crit">심각</span> Result_Code 번호 체계</h3>
+  <div class="grid2">
+    <div class="old"><div class="lbl">원본</div>
+      Setup/Force=50, 분기마다 1~41…, 비정위치 100 등<br>
+      DEBUG Set_TestStatus는 주석이어도 번호는 계속 갱신
+    </div>
+    <div class="new"><div class="lbl">현재</div>
+      없음. 내부 <code>RS_FOUT_*</code> 는 상위/디버그 슬롯과 무관
+    </div>
+  </div>
+  <p class="judge">판단: <label>□수정</label><label>□보류</label><label>□무시</label> — 이유: ____________</p>
+</div>
+
+<div class="card crit">
+  <h3>#3 · <span class="badge crit">심각</span> ForkPosDepth.mFEL / mFER == 0</h3>
+  <div class="grid2">
+    <div class="old"><div class="lbl">원본 랙 경로</div>
+      <code>mFEL==0</code> → 좌진출 불가<br>
+      <code>mFER==0</code> → 우진출 불가
+    </div>
+    <div class="new"><div class="lbl">현재 RackSetting.c</div>
+      <code>ForkPosDepth</code> / <code>mFEL</code> / <code>mFER</code> <b>검색 0건</b>
+    </div>
+  </div>
+  <p class="judge">판단: <label>□수정</label><label>□보류</label><label>□무시</label> — 이유: ____________</p>
+</div>
+
+<div class="card crit">
+  <h3>#4 · <span class="badge crit">심각</span> 스테이션 싱글딥 DST (else도 NG)</h3>
+  <div class="grid2">
+    <div class="old"><div class="lbl">원본 (센터·싱글딥)</div>
+<pre>if (DSTL1) NG(4);
+else if (DSTLe1) NG(5);
+else NG(4);   // 둘 다 OFF여도 OK=0
+</pre>
+    </div>
+    <div class="new"><div class="lbl">SensorForkOk</div>
+<pre>if (DSTL1) return 0;
+if (DSTLe1) return 0;
+// 둘 다 OFF → return 1 (OK)
+</pre>
+    </div>
+  </div>
+  <p class="judge">판단: <label>□수정</label><label>□보류</label><label>□무시</label> — 이유: ____________</p>
+</div>
+
+<div class="card crit">
+  <h3>#5 · <span class="badge crit">심각</span> 스테이션에서 Bay/Level/Row 클리어</h3>
+  <div class="grid2">
+    <div class="old"><div class="lbl">Check_Travel_Hoist_Position_State 앞단</div>
+      TP2 GT/MOLD(및 비TP2): <code>St_No&gt;0</code>이면 Bay/Level/Row=0<br>
+      일반 TP2는 NOP(유지)
+    </div>
+    <div class="new"><div class="lbl">Locate + Apply</div>
+      스테이션에서도 Bay/Level 유지<br>
+      Travel_Hoist 전처리 <b>호출 안 함</b>
+    </div>
+  </div>
+  <div class="box w">주석에는 “Travel_Hoist 그대로 쓴다”고 되어 있으나 실제는 <code>ApplyInPositionBits</code>만 — #14와 연결.</div>
+  <p class="judge">판단: <label>□수정</label><label>□보류</label><label>□무시</label> — 이유: ____________</p>
+</div>
+
+<div class="card crit">
+  <h3>#6 · <span class="badge crit">심각</span> 스테이션 포크 인가 입력</h3>
+  <div class="grid2">
+    <div class="old"><div class="lbl">Enable St_No&gt;0</div>
+      StationSet InPosition ±tol/hys 로 <b>mm 재검색</b><br>
+      Position1 비트 안 봄 (주석: 수동 이벤트 시 갱신)
+    </div>
+    <div class="new"><div class="lbl">CheckForkOutEnable</div>
+      Position1 Trav+Lift 있어야 후보<br>
+      → CanForkOut → SensorForkOk
+    </div>
+  </div>
+  <p class="judge">판단: <label>□수정</label><label>□보류</label><label>□무시</label> — 이유: ____________</p>
+</div>
+
+<div class="card crit">
+  <h3>#7 · <span class="badge crit">심각</span> 금지랙 Row 지정</h3>
+  <div class="grid2">
+    <div class="old"><div class="lbl">원본</div>
+      ForkCenter / ForkLeft1 / Right1 등에 따라 Row를 바꿔 <code>Check_Prohibit_Rack</code>
+    </div>
+    <div class="new"><div class="lbl">현재</div>
+      <code>PosFork1.Row_ID</code> 한 값으로 좌우 일괄
+    </div>
+  </div>
+  <p class="judge">판단: <label>□수정</label><label>□보류</label><label>□무시</label> — 이유: ____________</p>
+</div>
+
+<div class="card crit">
+  <h3>#8 · <span class="badge crit">심각</span> GT Enable_State_1 축약</h3>
+  <div class="grid2">
+    <div class="old"><div class="lbl">State_1</div>
+      Fork_PosNo -1/0/-2/1/2 등 위치별 DST<br>
+      mFEL/mFER==0 포함
+    </div>
+    <div class="new"><div class="lbl">deep_dst_relax</div>
+      PosNo==-1(좌) / ==1(우) 이면 DST 스킵 조기 OK<br>
+      나머지 세부 없음
+    </div>
+  </div>
+  <p class="judge">판단: <label>□수정</label><label>□보류</label><label>□무시</label> — 이유: ____________</p>
+</div>
+
+<div class="card crit">
+  <h3>#9 · <span class="badge crit">심각</span> Auto/Manual 아닐 때 OK</h3>
+  <div class="grid2">
+    <div class="old"><div class="lbl">원본</div>
+<pre>if (Setup||Force) OK=1;
+else if (Auto||Manual) { ... }
+// else: OK 안 건드림
+</pre>
+    </div>
+    <div class="new"><div class="lbl">현재</div>
+<pre>if (Setup||Force) { OK=1; return; }
+if (!(Auto||Manual)) { OK=0; return; }
+</pre>
+    </div>
+  </div>
+  <p class="judge">판단: <label>□수정</label><label>□보류</label><label>□무시</label> — 이유: ____________</p>
+</div>
+
+<h2>2. 중등급 · 주변</h2>
+<table>
+<tr><th>#</th><th>항목</th><th>요약</th><th>판단</th></tr>
+<tr class="mid check-row"><td>10</td><td>Setup/Force 진단</td><td>Result=50·Impossible=NONE 없음 (OK만)</td><td>□수정 □보류 □무시</td></tr>
+<tr class="mid check-row"><td>11</td><td>화물 소스</td><td>GoodsFlag_Or_MoveHome vs Is_Exist_Goods</td><td>□수정 □보류 □무시</td></tr>
+<tr class="mid check-row"><td>12</td><td>InPos_Start/End, Station_Point</td><td>TEST=1이면 Site_N init 미실행 → 값 미갱신</td><td>□수정 □보류 □무시</td></tr>
+<tr class="mid check-row"><td>13</td><td>DEBUG_CTR</td><td>PosSeq/Bay 덤프 없음</td><td>□수정 □보류 □무시</td></tr>
+<tr class="mid check-row"><td>14</td><td>주석 거짓</td><td>Travel_Hoist 쓴다고 적혀 있으나 Apply만</td><td>□수정 □보류 □무시</td></tr>
+<tr class="mid check-row"><td>15</td><td>Row_ID 기본</td><td>Site_8과 좌우 부여 완전 동일 아님</td><td>□수정 □보류 □무시</td></tr>
+<tr class="mid check-row"><td>16</td><td>몰드2 좌금지</td><td>State_2 맨앞 Left=0 ↔ forbid_left 플래그 (취지 대응, 경로 다름)</td><td>□수정 □보류 □무시</td></tr>
+</table>
+
+<h2>3. 대응됨 / 의도적 대체 (빠진 것 아님)</h2>
+<table>
+<tr><th>항목</th><th>상태</th></tr>
+<tr class="ok"><td>St/Bay/Lv 산출</td><td><span class="badge ok">대체</span> PosSeq 산식 → <code>Locate</code>+Alignment. 숫자 일치 여부는 실기</td></tr>
+<tr class="ok"><td>정위치 창·히스테리시스</td><td><span class="badge ok">대응</span> <code>Axis_Window_Hit</code> ≈ Travel_Hoist</td></tr>
+<tr class="ok"><td>Home / Maintenance / axis InPosition</td><td><span class="badge ok">이식</span> <code>ApplyHomeMaintBits</code></td></tr>
+<tr class="ok"><td>GT/몰드 정책 선택</td><td><span class="badge ok">대체</span> Enable_1/2 포인터 → <code>GetForkPolicy</code> 플래그</td></tr>
+<tr class="ok"><td>Setup/Force 진출 자체</td><td><span class="badge ok">OK비트</span> 동일 효과 (#1·#2 진단은 별개)</td></tr>
+</table>
+
+<h2>4. 신규 보완 (원본에 없던 것)</h2>
+<div class="box">
+<span class="badge new">신규</span>
+FROM/TO 점유, <code>JudgeCellBlocked</code>, LinkView, FuncCtrl —
+원본 Enable/Site에 없던 기능. <b>미입력 시 점유 막힘 없음</b> = 보완을 안 쓰는 리스크이지 “이식 누락”은 아님.
+</div>
+
+<h2>5. 함수 대응 (어디를 볼지)</h2>
+<pre>위치번호:  Site_N                     → Check_Trav_Lift_Position_No_RackSetting
+                                      → RackSetting_Locate
+정위치:    Check_Travel_Hoist_…       → RackSetting_ApplyInPositionBits
+                                      → RackSetting_JudgeInPosition
+포크인가:  Enable_State / _1 / _2     → RackSetting_CheckForkOutEnable
+           ├ 정책                     → GetForkPolicy
+           ├ 데이터                   → CanForkOut
+           └ 센서                     → SensorForkOk
+수동다음점: Create_Reference/PosSeq   → StepBay / StepLevel (확장 있음)
+</pre>
+
+<h2>6. 추천 판단 순서 (강제 아님)</h2>
+<ol>
+<li><b>#1</b> Impossible→pgmEnv — 경고가 안 뜨면 바로 체감</li>
+<li><b>#3 #4</b> mFEL/mFER, 싱글딥 DST — 안전 인터락</li>
+<li><b>#5 #7</b> Bay 클리어, Row 금지 — 현장(GT/더블) 의존</li>
+<li><b>#6 #8</b> 스테이션 입력·GT 세부 — 실기 대조 후</li>
+<li><b>#2 #10</b> Result 번호 — 디버그 필요 시</li>
+<li>나머지 중등급 — 필요 시</li>
+</ol>
+
+<p class="meta" style="margin-top:24px">
+끝. 브라우저에서 열고 인쇄(PDF)해도 된다. 체크박스는 화면용 · 인쇄 시 판단 칸은 표의 □ 로 표시.
+</p>
+</body>
+</html>

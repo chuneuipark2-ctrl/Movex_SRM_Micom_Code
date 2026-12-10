@@ -753,8 +753,8 @@ struct __attribute__((__packed__)) tagForkPosInfo
 	INT16U	Bay_No;
 	INT08U	Level_No;
 	INT08S	Fork_PosNo;				// 0: Center, 1: Left, 2: Right
-	PositionFlag1	Position1;
-	PositionFlag2	Position2;
+	PositionFlag1	Position1;      // TRAV/LIFT가 스테이션(랙)에 정렬 됫는지?
+	PositionFlag2	Position2;      // FORK 센터 ~ 끝이 어디인지?
 	INT16U	Row_ID;
 	//INT08U	Reserved[2];
 };

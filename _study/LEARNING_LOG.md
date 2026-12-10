@@ -164,7 +164,15 @@ L9             기타               ❌ 필요 시
 ## 메모 / 사용자 합의
 
 - 선생님모드: `.cursor\rules\teacher-mode-study.mdc`
-- **원본 펌웨어 절대 변경 금지**
+- **원본 펌웨어 절대 변경 금지** (스터디 한정; RackSetting 프로토타입 작업은 별도)
 - 이름: Lecture 말고 **L0 / L1 / L_MAP / L2…**
 - 줄기 역추적이 학습에 잘 맞음
 - **코드 적층: 사용자 베이스 고정 · 아래에 쌓기 · 선생님식 전면 재작성 금지 (영구)**
+
+### 펌웨어 DEBUG 플래그 알림 (2026-12-10 / rev261210)
+
+사용자: 「debug 전용 테스트 플래그 켜 놨는데 나중에 까먹으면 알려줘」
+
+- `TEST_PCE_RACKSETTING = 1`
+- `TEST_PCE_STATION_SDIM_FORCE = 1` ← 현장 나가기 전 **0** 으로
+- 에이전트 스토어: `DEBUG_FLAGS_ON_rev261210.md`

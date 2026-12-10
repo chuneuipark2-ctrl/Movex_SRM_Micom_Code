@@ -71,6 +71,8 @@ INT08U Fork1_Profile_Control_Proc(void);
 void SRM_Fork_Reference_Start();
 INT08U Check_Fork_OriginSensor();
 INT08U Check_Fork_CenterSensor();
+INT08U Check_Fork_CenterSensorEx(INT08U nFork);		/* 261210_PCE 추가 — Twin Fork2 센터 DI */
+INT08S Check_Fork_Position_NoEx(INT08U nFork);		/* 261210_PCE 추가 — Twin Fork2 PosNo */
 INT08U Check_Fork_Center_State();
 void Create_Reference_Position();
 
@@ -104,6 +106,19 @@ typedef struct
 } RackSetting_InPosBits_t;		//261209_PCE 추가
 
 //261209_PCE 추가 — (3) 티칭 점 + 스테이션 FROM/TO 연결 요약
+
+
+typedef struct
+{
+	INT08U Fork_Left_Full;
+	INT08U Fork_Left_Middle;
+	INT08U Fork_Left_Half;
+	INT08U Fork_Center;
+	INT08U Fork_Right_Half;
+	INT08U Fork_Right_Middle;
+	INT08U Fork_Right_Full;
+} Fork_Position_t; //261209_PCE 추가
+
 typedef struct
 {
 	INT08U Ready;				// 1 = 이 슬롯 채움
@@ -134,16 +149,6 @@ INT08U RackSetting_JudgeCellBlocked(INT08U side, INT16U bay, INT08U level, INT08
 INT08U RackSetting_GetStationLink(INT08U st_no, RackSetting_StLink_t* out);		//261209_PCE 추가
 INT08U RackSetting_AbsInStationOccupy(INT08U side, INT32S trav_mm, INT32S lift_mm, INT08U* st_no);		//261209_PCE 추가
 INT08U RackSetting_BayCoveredByStation(INT08U side, INT16U bay_no, INT08U* st_no);		//261209_PCE 추가
-INT08U RackSetting_JudgeInPosition(INT08U st_no, INT16U bay_no, INT08U level_no,
-								   INT32S cur_trav, INT32S cur_lift,
-								   INT08U trav_moving, INT08U lift_moving,
-								   const RackSetting_InPosBits_t* prev,
-								   RackSetting_InPosBits_t* out);		//261209_PCE 추가
-INT08U RackSetting_CanForkOut(INT08U dir_left, INT08U lift_is_up,
-							  INT08U work_st_no, INT16U work_bay, INT08U work_level,
-							  const RackSetting_InPosBits_t* inpos,
-							  INT08U forbid_left_at_station,
-							  INT08U* reason_code);		//261209_PCE 추가
 void RackSetting_ApplyInPositionBits(void);		//261209_PCE 추가 — TEST=1 정위치 비트
 void RackSetting_CheckForkOutEnable(void);		//261209_PCE 추가 — TEST=1 포크 인가
 
@@ -171,6 +176,15 @@ INT08U RackSetting_StepLevel(INT08U side, INT08U forward, INT32S cur_level_pos, 
 #endif
 #ifndef RACKSETTING_POSITION_FUNC
 #define RACKSETTING_POSITION_FUNC	(TEST_PCE_RACKSETTING)
+#endif
+
+/* 261210_PCE 추가 — 1이면 디버그창 Sdim 입력 대신 고정 FROM/TO 적용 (현장 0으로)
+ *  St1 Trav 900~1050 Lift 950~1000
+ *  St2 Trav 900~1050 Lift 950~1000
+ *  St3 Trav 25100~25200 Lift 950~1000
+ */
+#ifndef TEST_PCE_STATION_SDIM_FORCE
+#define TEST_PCE_STATION_SDIM_FORCE	(1)
 #endif
 
 INT08U Check_Fork_Center_Alarm(void);

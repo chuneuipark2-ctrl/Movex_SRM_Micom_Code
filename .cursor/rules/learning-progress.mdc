@@ -26,3 +26,12 @@ alwaysApply: true
 - 미완: **L2 Step5** 실기 검색 확인 → 그다음 Trav/Lift 패턴 또는 L3
 - 다음: 세션 재개 시 **L2 Step5 확인** (`L2 Step 5 완료` 신호)
 - 방식: 선생님모드 · **사용자코드 아래 적층(영구)** · 빌드제외 · 원본 불변
+
+## 펌웨어 DEBUG 플래그 (사용자 요청 2026-12-10 — 까먹으면 알릴 것)
+
+`Core/Inc/dev_SRM.h` 기준 **지금은 둘 다 1 (디버그/프로토타입 ON)**:
+
+- `TEST_PCE_RACKSETTING (1)` — RackSetting 공용 경로
+- `TEST_PCE_STATION_SDIM_FORCE (1)` — St1~3 고정 FROM/TO 강제 (현장 배포 전 **0 필수**)
+
+배포·머지·현장 반영·플래그 끄기 이야기가 나오면 **반드시 위가 아직 1인지 먼저 말하고 확인**한다.

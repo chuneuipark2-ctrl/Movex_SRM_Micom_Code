@@ -475,6 +475,7 @@ INT08U RackSetting_Locate(INT08U side, INT32S cur_bay_pos, INT32S cur_level_pos,
 {
 	INT16U i;
 	INT32S lift_up, lift_dn;
+	INT32S trav_lo, trav_hi, lift_lo, lift_hi;
 	*st_no = 0;
 	*bay_no = 0;
 	*level_no = 0;
@@ -498,6 +499,30 @@ INT08U RackSetting_Locate(INT08U side, INT32S cur_bay_pos, INT32S cur_level_pos,
 			break;
 		}
 	}
+
+#if TEST_PCE_STATION_SDIM_FORCE		/* 261210_PCE 추가 — FROM~TO 구간 안이면 St 인식 */
+	/* InPosition 점 매칭 실패해도, 디버그와 같은 Sdim 점유 구간 안이면 스테이션으로 본다. */
+	if(*st_no == 0)
+	{
+		for(i = 0; i < Rack.Station_Count; i++)
+		{
+			if(!SdimRange[i].Valid)
+				continue;
+			if(SdimRange[i].Side != side)
+				continue;
+			trav_lo = SdimRange[i].TravStart - bay_tol;
+			trav_hi = SdimRange[i].TravEnd + bay_tol;
+			lift_lo = SdimRange[i].LiftStart - level_tol;
+			lift_hi = SdimRange[i].LiftEnd + level_tol;
+			if((cur_bay_pos >= trav_lo) && (cur_bay_pos <= trav_hi) &&
+			   (cur_level_pos >= lift_lo) && (cur_level_pos <= lift_hi))
+			{
+				*st_no = (INT08U)(i + 1);
+				break;
+			}
+		}
+	}
+#endif
 	return 1;
 }
 
@@ -1070,15 +1095,252 @@ static void Sdim_Save(void)
 // 외부 호출: RackSetting_InitAll() 대신 이 함수를 호출 (부팅, 0x95, 0x99 수신 후)
 //   Vexi 복사본을 다시 만든 뒤 저장된 점유 값을 읽어 점유 구간을 다시 계산한다.
 //   반환값은 RackSetting_InitAll() 결과 (점유 값 읽기 실패는 반환값에 영향 없음, 점유 없음으로 동작)
+static void RackSetting_SyncPosSeqInPosRange(void)
+{
+	INT16U i, j;
+	INT08U bay_start_l = 0, bay_end_l = 0, bay_start_r = 0, bay_end_r = 0;
+	INT08U lv_start_l = 0, lv_end_l = 0, lv_start_r = 0, lv_end_r = 0;
+	INT08U st_cnt;
+	INT08U set_cnt = 0;
+	INT32S st_trav;
+
+	if(!Rack.Ready)
+		return;
+
+	for(i = 0; i < m_pgmEnv.PosSeqCnt_X_Right; i++)
+	{
+		for(j = 0; j < Rack.Bay_Count; j++)
+		{
+			if(m_pgmEnv.PosSeq_X_Right[i] == Rack.Bay_Position[RIGHT][j])
+			{
+				bay_start_r = (INT08U)i;
+				break;
+			}
+		}
+		if(bay_start_r != 0)
+			break;
+	}
+	for(i = m_pgmEnv.PosSeqCnt_X_Right; i > 0; i--)
+	{
+		for(j = Rack.Bay_Count; j > 0; j--)
+		{
+			if(m_pgmEnv.PosSeq_X_Right[i - 1] == Rack.Bay_Position[RIGHT][j - 1])
+			{
+				bay_end_r = (INT08U)(i - 1);
+				break;
+			}
+		}
+		if(bay_end_r != 0)
+			break;
+	}
+	for(i = 0; i < m_pgmEnv.PosSeqCnt_X_Left; i++)
+	{
+		for(j = 0; j < Rack.Bay_Count; j++)
+		{
+			if(m_pgmEnv.PosSeq_X_Left[i] == Rack.Bay_Position[LEFT][j])
+			{
+				bay_start_l = (INT08U)i;
+				break;
+			}
+		}
+		if(bay_start_l != 0)
+			break;
+	}
+	for(i = m_pgmEnv.PosSeqCnt_X_Left; i > 0; i--)
+	{
+		for(j = Rack.Bay_Count; j > 0; j--)
+		{
+			if(m_pgmEnv.PosSeq_X_Left[i - 1] == Rack.Bay_Position[LEFT][j - 1])
+			{
+				bay_end_l = (INT08U)(i - 1);
+				break;
+			}
+		}
+		if(bay_end_l != 0)
+			break;
+	}
+
+	for(i = 0; i < m_pgmEnv.PosSeqCnt_Y_Right; i++)
+	{
+		for(j = 0; j < Rack.Level_Count; j++)
+		{
+			if(m_pgmEnv.PosSeq_Y_Right[i] == Rack.Level_Position[RIGHT][j])
+			{
+				lv_start_r = (INT08U)i;
+				break;
+			}
+		}
+		if(lv_start_r != 0)
+			break;
+	}
+	for(i = m_pgmEnv.PosSeqCnt_Y_Right; i > 0; i--)
+	{
+		for(j = Rack.Level_Count; j > 0; j--)
+		{
+			if(m_pgmEnv.PosSeq_Y_Right[i - 1] == Rack.Level_Position[RIGHT][j - 1])
+			{
+				lv_end_r = (INT08U)(i - 1);
+				break;
+			}
+		}
+		if(lv_end_r != 0)
+			break;
+	}
+	for(i = 0; i < m_pgmEnv.PosSeqCnt_Y_Left; i++)
+	{
+		for(j = 0; j < Rack.Level_Count; j++)
+		{
+			if(m_pgmEnv.PosSeq_Y_Left[i] == Rack.Level_Position[LEFT][j])
+			{
+				lv_start_l = (INT08U)i;
+				break;
+			}
+		}
+		if(lv_start_l != 0)
+			break;
+	}
+	for(i = m_pgmEnv.PosSeqCnt_Y_Left; i > 0; i--)
+	{
+		for(j = Rack.Level_Count; j > 0; j--)
+		{
+			if(m_pgmEnv.PosSeq_Y_Left[i - 1] == Rack.Level_Position[LEFT][j - 1])
+			{
+				lv_end_l = (INT08U)(i - 1);
+				break;
+			}
+		}
+		if(lv_end_l != 0)
+			break;
+	}
+
+	if(bay_start_r) m_pgmEnv.InPos_Start_X_Right = bay_start_r;
+	if(bay_end_r) m_pgmEnv.InPos_End_X_Right = bay_end_r;
+	if(bay_start_l) m_pgmEnv.InPos_Start_X_Left = bay_start_l;
+	if(bay_end_l) m_pgmEnv.InPos_End_X_Left = bay_end_l;
+	if(lv_start_r) m_pgmEnv.InPos_Start_Y_Right = lv_start_r;
+	if(lv_end_r) m_pgmEnv.InPos_End_Y_Right = lv_end_r;
+	if(lv_start_l) m_pgmEnv.InPos_Start_Y_Left = lv_start_l;
+	if(lv_end_l) m_pgmEnv.InPos_End_Y_Left = lv_end_l;
+
+	memset((INT08U*)&m_pgmEnv.Station_Point_L[0][0], 0, sizeof(INT08U) * 40);
+	memset((INT08U*)&m_pgmEnv.Station_Point_R[0][0], 0, sizeof(INT08U) * 40);
+	st_cnt = Rack.Station_Count;
+	if(st_cnt > 10) st_cnt = 10;
+	for(i = 0; i < st_cnt; i++)
+	{
+		st_trav = Rack.st[i].InPosition.TravPos;
+		if(Rack.st[i].ForkDepth >= 0)
+		{
+			for(j = 0; j < m_pgmEnv.PosSeqCnt_X_Right; j++)
+			{
+				if(st_trav == m_pgmEnv.PosSeq_X_Right[j])
+				{
+					m_pgmEnv.Station_Point_R[i][0] = (INT08U)j;
+					m_pgmEnv.Station_Point_R[i][1] = lv_start_r;
+					m_pgmEnv.Station_Point_R[i][2] = lv_start_r;
+					m_pgmEnv.Station_Point_R[i][3] = (INT08U)(i + 1);
+					++set_cnt;
+					break;
+				}
+			}
+		}
+		else
+		{
+			for(j = 0; j < m_pgmEnv.PosSeqCnt_X_Left; j++)
+			{
+				if(st_trav == m_pgmEnv.PosSeq_X_Left[j])
+				{
+					m_pgmEnv.Station_Point_L[i][0] = (INT08U)j;
+					m_pgmEnv.Station_Point_L[i][1] = lv_start_l;
+					m_pgmEnv.Station_Point_L[i][2] = lv_start_l;
+					m_pgmEnv.Station_Point_L[i][3] = (INT08U)(i + 1);
+					++set_cnt;
+					break;
+				}
+			}
+		}
+	}
+	(void)set_cnt;
+}
+
+#if TEST_PCE_STATION_SDIM_FORCE		/* 261210_PCE 추가 */
+/* 디버그창 4~7번으로 넣던 St FROM/TO 를 플래그로 강제. 플래시 Sdim 무시. */
+static void RackSetting_ForceTestStationSdim(void)
+{
+	/* index 0 = St1 … */
+	static const INT32S kTravFrom[3] = { 900, 900, 25100 };
+	static const INT32S kTravTo[3]   = { 1050, 1050, 25200 };
+	static const INT32S kLiftFrom[3] = { 950, 950, 950 };
+	static const INT32S kLiftTo[3]   = { 1000, 1000, 1000 };
+	INT08U i;
+	INT32S lift_span;
+
+	if(m_ExtSEnv1.StationEnv.TotalUseCnt < 3)
+		m_ExtSEnv1.StationEnv.TotalUseCnt = 3;
+
+	for(i = 0; i < 3; i++)
+	{
+		if(m_ExtSEnv1.StationEnv.StationSet[i].Type == STATION_NOT_USE)
+			m_ExtSEnv1.StationEnv.StationSet[i].Type = STATION_IN_OUT_TYPE;
+
+		/* ForkDepth=0 이면 Locate 가 우측만 봄 → 미설정 시 좌측(-) 기본 */
+		if(m_ExtSEnv1.StationEnv.StationSet[i].ForkDepth == 0)
+			m_ExtSEnv1.StationEnv.StationSet[i].ForkDepth = (INT16S)(-1000);
+
+		/* 티칭점 = FROM~TO 중점 (점만 맞출 때). 구간 인식은 Locate 에서 Sdim 도 봄. */
+		m_ExtSEnv1.StationEnv.StationSet[i].InPosition.TravPos =
+			(kTravFrom[i] + kTravTo[i]) / 2;
+		m_ExtSEnv1.StationEnv.StationSet[i].InPosition.LiftPos =
+			(kLiftFrom[i] + kLiftTo[i]) / 2;
+		lift_span = (kLiftTo[i] - kLiftFrom[i]) / 2;
+		if(lift_span < 0)
+			lift_span = -lift_span;
+		if(lift_span > 255)
+			lift_span = 255;
+		m_ExtSEnv1.StationEnv.StationSet[i].LevelUpOffset = (INT08U)lift_span;
+		m_ExtSEnv1.StationEnv.StationSet[i].LevelDnOffset = (INT08S)(-(INT08S)lift_span);
+
+		Sdim[i].TravStart = kTravFrom[i];
+		Sdim[i].TravEnd = kTravTo[i];
+		Sdim[i].LiftStart = kLiftFrom[i];
+		Sdim[i].LiftEnd = kLiftTo[i];
+		SdimEdit[i] = Sdim[i];
+	}
+
+#if RACKSETTING_LOG
+	printf("[RackSetting] TEST_PCE_STATION_SDIM_FORCE=1: St1~3 FROM/TO injected (no debug entry).\r\n");
+#endif
+}
+#endif		/* 261210_PCE 추가 TEST_PCE_STATION_SDIM_FORCE */
+
 INT08U RackSetting_InitFull(void)
 {
 	INT08U r;
+	INT08U i;
 
 	Sdim_Mode = 0;
+
+#if TEST_PCE_STATION_SDIM_FORCE		/* 261210_PCE 추가 — Init 전에 StationEnv 최소 보장 */
+	RackSetting_ForceTestStationSdim();
+#endif
+
 	r = RackSetting_InitAll();
 
+#if TEST_PCE_STATION_SDIM_FORCE		/* 261210_PCE 추가 — 플래시 대신 강제값으로 점유 구간 */
+	/* InitAll 이 Rack.st 를 다시 복사하므로 StationSet 반영 후 Sdim 재주입 */
+	RackSetting_ForceTestStationSdim();
+	if(Rack.Ready)
+	{
+		Rack.Station_Count = m_ExtSEnv1.StationEnv.TotalUseCnt;
+		for(i = 0; (i < 3) && (i < Rack.Station_Count); i++)
+			Rack.st[i] = m_ExtSEnv1.StationEnv.StationSet[i];
+	}
+	Sdim_BuildRange();
+#else
 	Sdim_LoadFlash();
 	Sdim_BuildRange();
+#endif
+	RackSetting_SyncPosSeqInPosRange();
 	return r;
 }
 
@@ -1409,30 +1671,29 @@ static INT08U Station_Owning_Cell(INT08U side, INT16U bay, INT08U level)
 	return 0;
 }
 
-// 창 판정. moving=1 이면 0
-//   mode 0 = 대칭 ±tol / 안이면 ±(tol+hys)  (랙 주행·모든 승강)
-//   mode 1 = 스테이션 주행 전용: 안이면 위= +tol, 아래= -(tol+hys)  (옛 코드와 동일)
+//   station_trav_mode 0 = 랙장 판정 전용:
+//   station_trav_mode 1 = 스테이션 판정 전용:   (옛 코드와 동일)
 static INT08U Axis_Window_Hit(INT32S cur, INT32S target, INT32S tol, INT32S hys,
 							  INT08U was_in, INT08U moving, INT08U station_trav_mode)
 {
 	INT32S lo, hi;
 
-	if(moving)
+	if(moving) //이동중이면 검사하지 않는다.
 		return 0;
-	if(was_in)
+	if(was_in) //이미 인포지션 안에 위치하는경우
 	{
-		if(station_trav_mode)
-		{
-			hi = target + tol;
-			lo = target - tol - hys;
-		}
-		else
+		if(station_trav_mode)//스테이션인 경우 정위치 판정 상한선 하한선
 		{
 			hi = target + tol + hys;
 			lo = target - tol - hys;
 		}
+		else//렉장인 경우 정위치 판정 상한선 하한선
+		{
+			hi = target + tol + hys;
+			lo = target - tol - hys;
+		} //두개의 함수의 판정기준이 같음에도 나눠놓은 이유는 정위치 판정 포지션 윈도우를 랙장과 스테이션을 구분할 필요가 있는 경우를 대비하기 위함이다.
 	}
-	else
+	else // 인포지션 위치에 존재하지 않는 경우
 	{
 		hi = target + tol;
 		lo = target - tol;
@@ -1682,7 +1943,8 @@ INT08U RackSetting_BayCoveredByStation(INT08U side, INT16U bay_no, INT08U* st_no
 // st_no>0 : 스테이션 정위치 / st_no==0 : 랙 칸(bay/level 1-based)
 // prev : 직전 비트(히스테리시스). NULL 이면 전부 0으로 본다
 // 반환 1 = out 채움, 0 = 인자/준비 실패
-INT08U RackSetting_JudgeInPosition(INT08U st_no, INT16U bay_no, INT08U level_no,
+// 인포지션 판정함수
+static INT08U RackSetting_JudgeInPosition(INT08U st_no, INT16U bay_no, INT08U level_no,
 								   INT32S cur_trav, INT32S cur_lift,
 								   INT08U trav_moving, INT08U lift_moving,
 								   const RackSetting_InPosBits_t* prev,
@@ -1690,7 +1952,7 @@ INT08U RackSetting_JudgeInPosition(INT08U st_no, INT16U bay_no, INT08U level_no,
 {
 	INT32S trav_tol, trav_hys, lift_tol, lift_hys;
 	INT32S trav_com, lift_up, lift_dn;
-	RackSetting_InPosBits_t p;
+	RackSetting_InPosBits_t p; //렉세팅 인포지션 비트 포인터 선언
 	CellOffsetSTR off;
 	INT08U st_left;
 
@@ -1701,24 +1963,25 @@ INT08U RackSetting_JudgeInPosition(INT08U st_no, INT16U bay_no, INT08U level_no,
 	if(!Rack.Ready)
 		return 0;
 
-	if(prev)
+	if(prev) //prev가 null이 아니면, p에 복사.
 		p = *prev;
 	else
 		memset(&p, 0, sizeof(p));
 
-	Get_InPos_TolHys(&trav_tol, &trav_hys, &lift_tol, &lift_hys);
+	Get_InPos_TolHys(&trav_tol, &trav_hys, &lift_tol, &lift_hys); //톨러런스 히스테리 시스값을 받아서 복사
 
-	if(st_no > 0)
+	if(st_no > 0) //스테이션 넘버가 0보다 크면, 스테이션 번호가 0인곳은 렉장으로 간주한다.
 	{
 		if(st_no > Rack.Station_Count)
 			return 0;
 
-		st_left = (Rack.st[st_no - 1].ForkDepth < 0) ? 1 : 0;
-		trav_com = Rack.st[st_no - 1].InPosition.TravPos;
-		lift_up = Rack.st[st_no - 1].InPosition.LiftPos + (INT32S)Rack.st[st_no - 1].LevelUpOffset;
-		lift_dn = Rack.st[st_no - 1].InPosition.LiftPos + (INT32S)Rack.st[st_no - 1].LevelDnOffset;
+		st_left = (Rack.st[st_no - 1].ForkDepth < 0) ? 1 : 0; //스테이션 좌측인 경우 1 우측인 경우 0
+		trav_com = Rack.st[st_no - 1].InPosition.TravPos; //Vexi에 저장한 주행 정위치 값
+		lift_up = Rack.st[st_no - 1].InPosition.LiftPos + (INT32S)Rack.st[st_no - 1].LevelUpOffset; //승강 상위치 = VEXI 설정 승강 정위치값 + VEXI 설정 상승 정위치 offset
+		lift_dn = Rack.st[st_no - 1].InPosition.LiftPos + (INT32S)Rack.st[st_no - 1].LevelDnOffset; //승강 하위치 = VEXI 설정 승강 정위치값 + VEXI 설정 하강 정위치 offset
+		//기존 펌웨어와 다르게 승강 상한 하한값에 대한 정의는 Axis_Window_Hit 함수로 실행시점에 만든다.
 
-		if(st_left)
+		if(st_left) // H.P 기준 좌측 스테이션인 경우
 		{
 			out->Trav_Left = Axis_Window_Hit(cur_trav, trav_com, trav_tol, trav_hys,
 											 (INT08U)(p.Trav_Left || p.Trav_Right), trav_moving, 1);
@@ -1732,7 +1995,7 @@ INT08U RackSetting_JudgeInPosition(INT08U st_no, INT16U bay_no, INT08U level_no,
 			out->LiftUp_Right = 0;
 			out->LiftDown_Right = 0;
 		}
-		else
+		else // H.P 기준 우측 스테이션인 경우
 		{
 			out->Trav_Right = Axis_Window_Hit(cur_trav, trav_com, trav_tol, trav_hys,
 											  (INT08U)(p.Trav_Left || p.Trav_Right), trav_moving, 1);
@@ -1796,7 +2059,7 @@ INT08U RackSetting_JudgeInPosition(INT08U st_no, INT16U bay_no, INT08U level_no,
 // work_st_no>0 이면 스테이션 작업(자기 점유 칸은 막힘으로 안 봄)
 // forbid_left_at_station=1 이면 스테이션에서 좌진출 금지 (옛 몰드 2호기 옵션)
 // 반환 1 = 진출 가능, 0 = 불가 (*reason_code = RS_FOUT_*)
-INT08U RackSetting_CanForkOut(INT08U dir_left, INT08U lift_is_up,
+static INT08U RackSetting_CanForkOut(INT08U dir_left, INT08U lift_is_up,
 							  INT08U work_st_no, INT16U work_bay, INT08U work_level,
 							  const RackSetting_InPosBits_t* inpos,
 							  INT08U forbid_left_at_station,
@@ -1916,9 +2179,6 @@ static void RackSetting_GetForkPolicy(INT08U* deep_dst_relax, INT08U* forbid_lef
 	*deep_dst_relax = 0;
 	*forbid_left_at_station = 0;
 
-	if(checkFusingString((INT08U*)m_ExtSEnv.mDevice.ProjectID.ProjectNo, (INT08U*)HANKOOK_TIRE_TP2, 6) != 0)
-		return;
-
 	if((m_ExtSEnv.mDevice.ProjectID.Group_ID == HANKOOK_TIRE_TP2_PCR_GT_LOT1) ||
 	   (m_ExtSEnv.mDevice.ProjectID.Group_ID == HANKOOK_TIRE_TP2_PCR_GT_LOT2) ||
 	   (m_ExtSEnv.mDevice.ProjectID.Group_ID == HANKOOK_TIRE_TP2_PCR_GT_LOT3) ||
@@ -1932,26 +2192,6 @@ static void RackSetting_GetForkPolicy(INT08U* deep_dst_relax, INT08U* forbid_lef
 	{
 		*forbid_left_at_station = 1;	// 옛 Enable_State_2
 	}
-}
-
-static void RackSetting_FillInposFromSt(RackSetting_InPosBits_t* b)
-{
-	b->Trav_Left = m_St.PosFork1.Position1.Bit.Trav_Left ? 1 : 0;
-	b->Trav_Right = m_St.PosFork1.Position1.Bit.Trav_Right ? 1 : 0;
-	b->LiftUp_Left = m_St.PosFork1.Position1.Bit.LiftUp_Left ? 1 : 0;
-	b->LiftDown_Left = m_St.PosFork1.Position1.Bit.LiftDown_Left ? 1 : 0;
-	b->LiftUp_Right = m_St.PosFork1.Position1.Bit.LiftUp_Right ? 1 : 0;
-	b->LiftDown_Right = m_St.PosFork1.Position1.Bit.LiftDown_Right ? 1 : 0;
-}
-
-static void RackSetting_WriteInposToSt(const RackSetting_InPosBits_t* b)
-{
-	m_St.PosFork1.Position1.Bit.Trav_Left = b->Trav_Left ? 1 : 0;
-	m_St.PosFork1.Position1.Bit.Trav_Right = b->Trav_Right ? 1 : 0;
-	m_St.PosFork1.Position1.Bit.LiftUp_Left = b->LiftUp_Left ? 1 : 0;
-	m_St.PosFork1.Position1.Bit.LiftDown_Left = b->LiftDown_Left ? 1 : 0;
-	m_St.PosFork1.Position1.Bit.LiftUp_Right = b->LiftUp_Right ? 1 : 0;
-	m_St.PosFork1.Position1.Bit.LiftDown_Right = b->LiftDown_Right ? 1 : 0;
 }
 
 static void RackSetting_ApplyHomeMaintBits(void)
@@ -2027,45 +2267,123 @@ void RackSetting_ApplyInPositionBits(void)
 	bay = m_St.PosFork1.Bay_No;
 	lv = m_St.PosFork1.Level_No;
 
-	RackSetting_FillInposFromSt(&prev);
+	prev.Trav_Left = m_St.PosFork1.Position1.Bit.Trav_Left ? 1 : 0;
+	prev.Trav_Right = m_St.PosFork1.Position1.Bit.Trav_Right ? 1 : 0;
+	prev.LiftUp_Left = m_St.PosFork1.Position1.Bit.LiftUp_Left ? 1 : 0;
+	prev.LiftDown_Left = m_St.PosFork1.Position1.Bit.LiftDown_Left ? 1 : 0;
+	prev.LiftUp_Right = m_St.PosFork1.Position1.Bit.LiftUp_Right ? 1 : 0;
+	prev.LiftDown_Right = m_St.PosFork1.Position1.Bit.LiftDown_Right ? 1 : 0;
 
 	if((st == 0) && ((bay == 0) || (lv == 0)))
-	{
 		memset(&out, 0, sizeof(out));
-		RackSetting_WriteInposToSt(&out);
-		RackSetting_ApplyHomeMaintBits();
-		return;
-	}
-
-	if(!RackSetting_JudgeInPosition(st, bay, lv,
+	else if(!RackSetting_JudgeInPosition(st, bay, lv,
 			m_St.Inv_St[INV_TRAVEL].Current_Pos,
 			m_St.Inv_St[INV_HOIST].Current_Pos,
 			m_St.Inv_St[INV_TRAVEL].Status1.MoveFlag ? 1 : 0,
 			m_St.Inv_St[INV_HOIST].Status1.MoveFlag ? 1 : 0,
 			&prev, &out))
-	{
 		memset(&out, 0, sizeof(out));
+
+	m_St.PosFork1.Position1.Bit.Trav_Left = out.Trav_Left ? 1 : 0;
+	m_St.PosFork1.Position1.Bit.Trav_Right = out.Trav_Right ? 1 : 0;
+	m_St.PosFork1.Position1.Bit.LiftUp_Left = out.LiftUp_Left ? 1 : 0;
+	m_St.PosFork1.Position1.Bit.LiftDown_Left = out.LiftDown_Left ? 1 : 0;
+	m_St.PosFork1.Position1.Bit.LiftUp_Right = out.LiftUp_Right ? 1 : 0;
+	m_St.PosFork1.Position1.Bit.LiftDown_Right = out.LiftDown_Right ? 1 : 0;
+
+	RackSetting_ApplyHomeMaintBits();
+}
+
+static INT08U RackSetting_StationMmHit(INT08U st_idx, INT08U* lift_up_out)
+{
+	INT32S trav_hi, trav_lo, lift_hi, lift_lo;
+	INT32S lift_up_hi, lift_up_lo, lift_dn_hi, lift_dn_lo;
+	INT32S trav_cur = m_St.Inv_St[INV_TRAVEL].Current_Pos;
+	INT32S lift_cur = m_St.Inv_St[INV_HOIST].Current_Pos;
+	INT32S trav_tol, trav_hys, lift_tol, lift_hys;
+
+	if(st_idx >= Rack.Station_Count)
+		return 0;
+
+	Get_InPos_TolHys(&trav_tol, &trav_hys, &lift_tol, &lift_hys);
+
+	trav_hi = Rack.st[st_idx].InPosition.TravPos + trav_tol + trav_hys;
+	trav_lo = Rack.st[st_idx].InPosition.TravPos - trav_tol - trav_hys;
+	if((trav_cur > trav_hi) || (trav_cur < trav_lo))
+		return 0;
+
+	lift_hi = Rack.st[st_idx].InPosition.LiftPos + lift_tol + lift_hys;
+	lift_lo = Rack.st[st_idx].InPosition.LiftPos - lift_tol - lift_hys;
+	lift_up_hi = lift_hi + (INT32S)Rack.st[st_idx].LevelUpOffset;
+	lift_up_lo = lift_lo + (INT32S)Rack.st[st_idx].LevelUpOffset;
+	lift_dn_hi = lift_hi + (INT32S)Rack.st[st_idx].LevelDnOffset;
+	lift_dn_lo = lift_lo + (INT32S)Rack.st[st_idx].LevelDnOffset;
+
+	if((lift_cur <= lift_up_hi) && (lift_cur >= lift_up_lo))
+	{
+		if(lift_up_out) *lift_up_out = 1;
+		return 1;
+	}
+	if((lift_cur <= lift_dn_hi) && (lift_cur >= lift_dn_lo))
+	{
+		if(lift_up_out) *lift_up_out = 0;
+		return 1;
+	}
+	return 0;
+}
+
+static INT08U RackSetting_CheckProhibitSide(INT08U dir_left, INT16U bay, INT08U lv, INT08U st,
+										   INT08U* imp, INT08U* result_code)
+{
+	CellPosSTR cell;
+	INT08U row;
+
+	if(m_ExtSEnv.Machine.mType.Fork_Type == FORK_TYPE_SINGLE_DEEP)
+		row = dir_left ? 1 : 2;
+	else if(dir_left)
+	{
+		if(m_St.PosFork1.Position2.Bit.ForkCenter) row = 2;
+		else if(m_St.PosFork1.Position2.Bit.ForkLeft1) row = 1;
+		else row = m_St.PosFork1.Row_ID ? m_St.PosFork1.Row_ID : 1;
+	}
+	else
+	{
+		if(m_St.PosFork1.Position2.Bit.ForkCenter) row = 3;
+		else if(m_St.PosFork1.Position2.Bit.ForkRight1) row = 4;
+		else row = m_St.PosFork1.Row_ID ? m_St.PosFork1.Row_ID : 2;
 	}
 
-	RackSetting_WriteInposToSt(&out);
-	RackSetting_ApplyHomeMaintBits();
+	memset(&cell, 0, sizeof(cell));
+	cell.Station = st;
+	cell.Bay_ID = bay;
+	cell.Level_ID = lv;
+	cell.Row_ID = row;
+	if(Check_Prohibit_Rack(&cell))
+	{
+		if(imp) *imp = FOUT_IMPOSSIBLE_REASON_11;
+		if(result_code) *result_code = 20;
+		return 1;
+	}
+	return 0;
 }
 
 // 센서층: 1=진출가능, 0=불가. *imp = FOUT_IMPOSSIBLE_REASON_*
 static INT08U RackSetting_SensorForkOk(INT08U dir_left, INT08U lift_is_up,
-									   INT08U deep_dst_relax, INT08U* imp)
+									   INT08U deep_dst_relax, INT08U* imp, INT08U* result_code)
 {
 	INT08U st = m_St.PosFork1.St_No;
 	INT08U single = (m_ExtSEnv.Machine.mType.Fork_Type == FORK_TYPE_SINGLE_DEEP) ? 1 : 0;
+	INT08S posno = m_St.PosFork1.Fork_PosNo;
 
 	if(imp) *imp = FOUT_IMPOSSIBLE_REASON_NONE;
+	if(result_code) *result_code = 0;
 
-	// 끝단
 	if(dir_left)
 	{
 		if(m_St.PosFork1.Position2.Bit.ForkLeft3)
 		{
 			if(imp) *imp = FOUT_IMPOSSIBLE_REASON_8;
+			if(result_code) *result_code = (st > 0) ? 1 : 13;
 			return 0;
 		}
 	}
@@ -2074,197 +2392,1719 @@ static INT08U RackSetting_SensorForkOk(INT08U dir_left, INT08U lift_is_up,
 		if(m_St.PosFork1.Position2.Bit.ForkRight3)
 		{
 			if(imp) *imp = FOUT_IMPOSSIBLE_REASON_9;
+			if(result_code) *result_code = (st > 0) ? 1 : 13;
 			return 0;
 		}
 	}
 
-	// GT: deep 쪽이면 DST 완화 통과 (옛 State_1)
-	if(deep_dst_relax)
+	if(deep_dst_relax && lift_is_up)
 	{
-		if(dir_left && (m_St.PosFork1.Fork_PosNo == (INT08S)(-1)))
+		if(dir_left && (posno == (INT08S)(-1)))
+		{
+			if(result_code) *result_code = 50;
 			return 1;
-		if((!dir_left) && (m_St.PosFork1.Fork_PosNo == (INT08S)1))
+		}
+		if((!dir_left) && (posno == (INT08S)1))
+		{
+			if(result_code) *result_code = 51;
 			return 1;
+		}
 	}
 
-	// 랙 + 화물 + 하위치 → 간섭
-	if((st == 0) && Is_Exist_Goods(POS_FORK_1) && (!lift_is_up))
-	{
-		if(imp) *imp = FOUT_IMPOSSIBLE_REASON_3;
-		return 0;
-	}
-
-	// 스테이션: Check_St_ForkOut_DSTx_1 == 0 이면 센서 OK 경로
 	if(st > 0)
 	{
-		if(Check_St_ForkOut_DSTx_1((INT08U)(st - 1)) == 0)
+		if(!lift_is_up)
+		{
+			if(m_St.Inv_St[INV_FORK_1].Status1.GoodsFlag_Or_MoveHome)
+			{
+				if(imp) *imp = FOUT_IMPOSSIBLE_REASON_3;
+				if(result_code) *result_code = 8;
+				return 0;
+			}
+			if(result_code) *result_code = 9;
 			return 1;
-	}
-
-	// 센터에서 DST 계열
-	if(!m_St.PosFork1.Position2.Bit.ForkCenter)
-		return 1;		// 센터 아니면 옛 코드도 진출 OK 분기가 있음(방향 재진출 등) — 데이터층 통과 후 허용
-
-	if(dir_left)
-	{
-		if(single)
-		{
-			if(Get_DI_State(IN_DSTL1))
-			{
-				if(imp) *imp = FOUT_IMPOSSIBLE_REASON_4;
-				return 0;
-			}
-			if(Get_DI_State(IN_DSTLe1))
-			{
-				if(imp) *imp = FOUT_IMPOSSIBLE_REASON_5;
-				return 0;
-			}
 		}
-		else
+
+		if(Check_St_ForkOut_DSTx_1((INT08U)(st - 1)) == 0)
 		{
-			if(Check_DSTx_Sensor(POS_FORK_1, FORK_MOVE_LEFT))
+			if(result_code) *result_code = 2;
+			return 1;
+		}
+
+		if(!m_St.PosFork1.Position2.Bit.ForkCenter)
+		{
+			if(result_code) *result_code = 2;
+			return 1;
+		}
+
+		if(dir_left)
+		{
+			if(single)
 			{
 				if(Get_DI_State(IN_DSTL1))
 				{
 					if(imp) *imp = FOUT_IMPOSSIBLE_REASON_4;
+					if(result_code) *result_code = 3;
 					return 0;
 				}
-			}
-			if(Get_DI_State(IN_DSTLR1))
-			{
-				if(imp) *imp = FOUT_IMPOSSIBLE_REASON_6;
+				if(Get_DI_State(IN_DSTLe1))
+				{
+					if(imp) *imp = FOUT_IMPOSSIBLE_REASON_5;
+					if(result_code) *result_code = 4;
+					return 0;
+				}
+				if(imp) *imp = FOUT_IMPOSSIBLE_REASON_4;
+				if(result_code) *result_code = 5;
 				return 0;
 			}
-			if(Get_DI_State(IN_ODSTL1))
-			{
-				if(imp) *imp = FOUT_IMPOSSIBLE_REASON_7;
-				return 0;
-			}
+			if(imp) *imp = FOUT_IMPOSSIBLE_REASON_4;
+			if(result_code) *result_code = 6;
+			return 0;
 		}
-	}
-	else
-	{
+
 		if(single)
 		{
 			if(Get_DI_State(IN_DSTR1))
 			{
 				if(imp) *imp = FOUT_IMPOSSIBLE_REASON_4;
+				if(result_code) *result_code = 3;
 				return 0;
 			}
 			if(Get_DI_State(IN_DSTRe1))
 			{
 				if(imp) *imp = FOUT_IMPOSSIBLE_REASON_5;
+				if(result_code) *result_code = 4;
 				return 0;
 			}
+			if(imp) *imp = FOUT_IMPOSSIBLE_REASON_4;
+			if(result_code) *result_code = 5;
+			return 0;
 		}
-		else
+		if(imp) *imp = FOUT_IMPOSSIBLE_REASON_4;
+		if(result_code) *result_code = 6;
+		return 0;
+	}
+
+	if(!lift_is_up)
+	{
+		if(!single)
 		{
-			if(Check_DSTx_Sensor(POS_FORK_1, FORK_MOVE_RIGHT))
+			if(dir_left)
 			{
-				if(Get_DI_State(IN_DSTR1))
+				if(posno == 0)
 				{
-					if(imp) *imp = FOUT_IMPOSSIBLE_REASON_4;
+					if(m_St.Inv_St[INV_FORK_1].Status1.GoodsFlag_Or_MoveHome)
+					{
+						if(imp) *imp = FOUT_IMPOSSIBLE_REASON_3;
+						if(result_code) *result_code = 30;
+						return 0;
+					}
+					if(result_code) *result_code = 31;
+					return 1;
+				}
+				if(posno == (INT08S)(-1))
+				{
+					if(m_St.PosFork1.Position2.Bit.ForkLeft1)
+					{
+						if(m_ExtSEnv2.ForkDrive.ForkPosDepth.mFEL == 0)
+						{
+							if(imp) *imp = FOUT_IMPOSSIBLE_REASON_8;
+							if(result_code) *result_code = 32;
+							return 0;
+						}
+						if(Get_DI_State(IN_ODSTL1))
+						{
+							if(imp) *imp = FOUT_IMPOSSIBLE_REASON_7;
+							if(result_code) *result_code = 33;
+							return 0;
+						}
+					}
+					if(result_code) *result_code = 34;
+					return 1;
+				}
+				if(posno == (INT08S)(-2))
+				{
+					if(m_St.PosFork1.Position2.Bit.ForkLeft3)
+					{
+						if(imp) *imp = FOUT_IMPOSSIBLE_REASON_8;
+						if(result_code) *result_code = 36;
+						return 0;
+					}
+					if(result_code) *result_code = 37;
+					return 1;
+				}
+			}
+			else
+			{
+				if(posno == 0)
+				{
+					if(m_St.Inv_St[INV_FORK_1].Status1.GoodsFlag_Or_MoveHome)
+					{
+						if(imp) *imp = FOUT_IMPOSSIBLE_REASON_3;
+						if(result_code) *result_code = 30;
+						return 0;
+					}
+					if(result_code) *result_code = 31;
+					return 1;
+				}
+				if(posno == (INT08S)1)
+				{
+					if(m_St.PosFork1.Position2.Bit.ForkRight1)
+					{
+						if(m_ExtSEnv2.ForkDrive.ForkPosDepth.mFER == 0)
+						{
+							if(imp) *imp = FOUT_IMPOSSIBLE_REASON_9;
+							if(result_code) *result_code = 32;
+							return 0;
+						}
+						if(Get_DI_State(IN_ODSTR1))
+						{
+							if(imp) *imp = FOUT_IMPOSSIBLE_REASON_7;
+							if(result_code) *result_code = 33;
+							return 0;
+						}
+					}
+					if(result_code) *result_code = 34;
+					return 1;
+				}
+				if(posno == (INT08S)2)
+				{
+					if(m_St.PosFork1.Position2.Bit.ForkRight3)
+					{
+						if(imp) *imp = FOUT_IMPOSSIBLE_REASON_9;
+						if(result_code) *result_code = 36;
+						return 0;
+					}
+					if(result_code) *result_code = 37;
+					return 1;
+				}
+			}
+		}
+		if(m_St.Inv_St[INV_FORK_1].Status1.GoodsFlag_Or_MoveHome)
+		{
+			if(imp) *imp = FOUT_IMPOSSIBLE_REASON_3;
+			if(result_code) *result_code = 16;
+			return 0;
+		}
+		if(result_code) *result_code = 17;
+		return 1;
+	}
+
+	if(single)
+	{
+		if(dir_left)
+		{
+			if(Check_DSTx_Sensor(POS_FORK_1, FORK_MOVE_LEFT))
+			{
+				if(m_St.PosFork1.Position2.Bit.ForkCenter)
+				{
+					if(Get_DI_State(IN_DSTL1))
+						{ if(imp) *imp = FOUT_IMPOSSIBLE_REASON_4; }
+					else
+						{ if(imp) *imp = FOUT_IMPOSSIBLE_REASON_5; }
+					if(result_code) *result_code = 14;
 					return 0;
 				}
 			}
-			if(Get_DI_State(IN_DSTRR1))
+			if(result_code) *result_code = 15;
+			return 1;
+		}
+		if(Check_DSTx_Sensor(POS_FORK_1, FORK_MOVE_RIGHT))
+		{
+			if(m_St.PosFork1.Position2.Bit.ForkCenter)
 			{
-				if(imp) *imp = FOUT_IMPOSSIBLE_REASON_6;
-				return 0;
-			}
-			if(Get_DI_State(IN_ODSTR1))
-			{
-				if(imp) *imp = FOUT_IMPOSSIBLE_REASON_7;
+				if(Get_DI_State(IN_DSTR1))
+					{ if(imp) *imp = FOUT_IMPOSSIBLE_REASON_4; }
+				else
+					{ if(imp) *imp = FOUT_IMPOSSIBLE_REASON_5; }
+				if(result_code) *result_code = 14;
 				return 0;
 			}
 		}
+		if(result_code) *result_code = 15;
+		return 1;
 	}
 
+	if(dir_left)
+	{
+		if(posno == 0)
+		{
+			if(Get_DI_State(IN_DSTL1))
+			{
+				if(imp) *imp = FOUT_IMPOSSIBLE_REASON_4;
+				if(result_code) *result_code = 22;
+				return 0;
+			}
+			if(result_code) *result_code = 23;
+			return 1;
+		}
+		if(posno == (INT08S)(-1))
+		{
+			if(m_St.PosFork1.Position2.Bit.ForkLeft1)
+			{
+				if(m_ExtSEnv2.ForkDrive.ForkPosDepth.mFEL == 0)
+				{
+					if(imp) *imp = FOUT_IMPOSSIBLE_REASON_8;
+					if(result_code) *result_code = 24;
+					return 0;
+				}
+				if(Get_DI_State(IN_DSTLR1))
+				{
+					if(imp) *imp = FOUT_IMPOSSIBLE_REASON_6;
+					if(result_code) *result_code = 25;
+					return 0;
+				}
+			}
+			if(result_code) *result_code = 26;
+			return 1;
+		}
+		if(posno == (INT08S)(-2))
+		{
+			if(m_St.PosFork1.Position2.Bit.ForkLeft3)
+			{
+				if(imp) *imp = FOUT_IMPOSSIBLE_REASON_8;
+				if(result_code) *result_code = 28;
+				return 0;
+			}
+			if(result_code) *result_code = 29;
+			return 1;
+		}
+	}
+	else
+	{
+		if(posno == 0)
+		{
+			if(Get_DI_State(IN_DSTR1))
+			{
+				if(imp) *imp = FOUT_IMPOSSIBLE_REASON_4;
+				if(result_code) *result_code = 22;
+				return 0;
+			}
+			if(result_code) *result_code = 23;
+			return 1;
+		}
+		if(posno == (INT08S)1)
+		{
+			if(m_St.PosFork1.Position2.Bit.ForkRight1)
+			{
+				if(m_ExtSEnv2.ForkDrive.ForkPosDepth.mFER == 0)
+				{
+					if(imp) *imp = FOUT_IMPOSSIBLE_REASON_9;
+					if(result_code) *result_code = 24;
+					return 0;
+				}
+				if(Get_DI_State(IN_DSTRR1))
+				{
+					if(imp) *imp = FOUT_IMPOSSIBLE_REASON_6;
+					if(result_code) *result_code = 25;
+					return 0;
+				}
+			}
+			if(result_code) *result_code = 26;
+			return 1;
+		}
+		if(posno == (INT08S)2)
+		{
+			if(m_St.PosFork1.Position2.Bit.ForkRight3)
+			{
+				if(imp) *imp = FOUT_IMPOSSIBLE_REASON_9;
+				if(result_code) *result_code = 28;
+				return 0;
+			}
+			if(result_code) *result_code = 29;
+			return 1;
+		}
+	}
+
+	if(result_code) *result_code = 15;
 	return 1;
 }
 
-// //261209_PCE 추가 — 포크 진출 인가 통합 (CanForkOut + 센서 DI + GT/몰드 플래그)
+/* ======================================================================
+ * 3POS: VEXI StationSet.ForkDepth ↔ ForkPosDepth(mFHL/mFML/mFEL …) 매칭
+ *  - 일치 단 = 그 스테이션의 목적 정위치 단
+ *  - 스테이션 위에서는 그 단까지만 추가 진출 허용
+ *  - 랙에서는 Row 1·2(좌) / 3·4(우) 더블딥 규칙 + PosNo ±3
+ * ====================================================================== */
+enum
+{
+	RS_DEPTH_SLOT_NONE = 0,
+	RS_DEPTH_SLOT_HALF,		/* FHL / FHR */
+	RS_DEPTH_SLOT_MID,		/* FML / FMR */
+	RS_DEPTH_SLOT_FULL		/* FEL / FER */
+};
+
+/* Station ForkDepth mm 가 어느 랙 뎁스와 같은지. 일치 없으면 NONE. */
+static INT08U RackSetting_MatchStationDepthSlot(INT16S st_depth)
+{
+	ForkPosDepthSTR *d = &m_ExtSEnv2.ForkDrive.ForkPosDepth;
+
+	if(st_depth == 0)
+		return RS_DEPTH_SLOT_NONE;
+
+	if(st_depth < 0)
+	{
+		if((d->mFHL != 0) && (st_depth == d->mFHL)) return RS_DEPTH_SLOT_HALF;
+		if((d->mFML != 0) && (st_depth == d->mFML)) return RS_DEPTH_SLOT_MID;
+		if((d->mFEL != 0) && (st_depth == d->mFEL)) return RS_DEPTH_SLOT_FULL;
+	}
+	else
+	{
+		if((d->mFHR != 0) && (st_depth == d->mFHR)) return RS_DEPTH_SLOT_HALF;
+		if((d->mFMR != 0) && (st_depth == d->mFMR)) return RS_DEPTH_SLOT_MID;
+		if((d->mFER != 0) && (st_depth == d->mFER)) return RS_DEPTH_SLOT_FULL;
+	}
+
+	return RS_DEPTH_SLOT_NONE;
+}
+
+/* 슬롯 → 허용 |Fork_PosNo| 상한 (센터0, Half1, Mid2, Full3) */
+static INT08U RackSetting_3PosSlotMaxAbsPosNo(INT08U slot)
+{
+	if(slot == RS_DEPTH_SLOT_HALF) return 1;
+	if(slot == RS_DEPTH_SLOT_MID)  return 2;
+	if(slot == RS_DEPTH_SLOT_FULL) return 3;
+	return 0;
+}
+
+/* to_left=1: 좌로 더 나감. 현재 |깊이| < max 이면 허용. */
+static INT08U RackSetting_3PosAllowFurther(INT08S pos_no, INT08U to_left, INT08U max_abs)
+{
+	INT08S depth;
+
+	if(max_abs == 0)
+		return 0;
+
+	if(to_left)
+	{
+		if(pos_no > 0)
+			return 0;
+		depth = (INT08S)(-pos_no);	/* 0,1,2,3 */
+	}
+	else
+	{
+		if(pos_no < 0)
+			return 0;
+		depth = pos_no;
+	}
+
+	return (depth < (INT08S)max_abs) ? 1 : 0;
+}
+
+/* 3POS + 스테이션: 매칭 단 밖으로 더 못 나가게 OK 강등 */
+static void RackSetting_Apply3PosStationDepthGate(ForkPosInfo *pPos, INT08U invFork,
+	INT08U *imp_l, INT08U *imp_r, INT08U *res_l, INT08U *res_r)
+{
+	INT08U st_idx;
+	INT16S st_depth;
+	INT08U slot;
+	INT08U max_abs;
+
+	if(m_ExtSEnv.Machine.mType.Fork_Type != FORK_TYPE_DOUBLE_DEEP_3POS)
+		return;
+	if((pPos == 0) || (pPos->St_No == 0))
+		return;
+	if(pPos->St_No > m_ExtSEnv1.StationEnv.TotalUseCnt)
+		return;
+
+	st_idx = (INT08U)(pPos->St_No - 1);
+	st_depth = m_ExtSEnv1.StationEnv.StationSet[st_idx].ForkDepth;
+	slot = RackSetting_MatchStationDepthSlot(st_depth);
+	if(slot == RS_DEPTH_SLOT_NONE)
+		return;
+
+	max_abs = RackSetting_3PosSlotMaxAbsPosNo(slot);
+
+	/* 스테이션 방향(부호) 쪽으로만 제한. 반대측은 기존 OK 유지. */
+	if(st_depth < 0)
+	{
+		if(m_St.Inv_St[invFork].Status1.ForkOut_Left_OK)
+		{
+			if(RackSetting_3PosAllowFurther(pPos->Fork_PosNo, 1, max_abs) == 0)
+			{
+				m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+				if(imp_l) *imp_l = FOUT_IMPOSSIBLE_REASON_8;
+				if(res_l) *res_l = 60;	/* 3POS station depth limit L */
+			}
+		}
+	}
+	else if(st_depth > 0)
+	{
+		if(m_St.Inv_St[invFork].Status1.ForkOut_Right_OK)
+		{
+			if(RackSetting_3PosAllowFurther(pPos->Fork_PosNo, 0, max_abs) == 0)
+			{
+				m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+				if(imp_r) *imp_r = FOUT_IMPOSSIBLE_REASON_9;
+				if(res_r) *res_r = 61;	/* 3POS station depth limit R */
+			}
+		}
+	}
+}
+
+// //261209_PCE 추가 — 포크 진출 인가 통합
+// Check_Fork_Out_Enable_State() 와 동일 역할/흐름 (본문 이식). s_fpForkEnable 배정용.
+// nFork: POS_FORK_1 / POS_FORK_2 — 동일 로직, Pos/Inv/DST DI 손잡이만 분기.
+static void RackSetting_CheckForkOutEnableOne(INT08U nFork)
+{
+	INT08U nResult = 0;
+	INT08U nCheckFlag = 0;
+	INT08U i = 0, j = 0;
+
+	INT08U nLiftUpFlag = 0;
+	INT08U nLiftDownFlag = 0;
+
+	static INT08U s_Result_Code_Left = 0;
+	static INT08U s_Result_Code_Right = 0;
+
+	static INT08U s_Impossible_Code_Left = 0;
+	static INT08U s_Impossible_Code_Right = 0;
+
+	INT32U nTravInPos_Upper = 0;
+	INT32U nTravInPos_Lower = 0;
+	INT32U nLiftInPos_Upper = 0;
+	INT32U nLiftInPos_Lower = 0;
+
+	INT32U nLiftInPos_Upper1[2] = { 0, };
+	INT32U nLiftInPos_Lower1[2] = { 0, };
+
+	INT08U nCheck_ForkOut_Enable = 0;
+	CellPosSTR nTmpRackPostion;
+
+	ForkPosInfo *pPos;
+	INT08U invFork;
+	INT08U nForkId = nFork;
+	INT08U di_dstl, di_dstr, di_dstle, di_dstre;
+	INT08U di_dstlr, di_dstrr, di_odstl, di_odstr;
+	INT08U write_fout_reason;
+	static INT08U s_Force_ForkOut_Enable;
+	INT32U nProcTime = 0;
+
+	nProcTime = m_pgmEnv.timer100us;
+
+	if (nForkId == POS_FORK_2)
+	{
+		pPos = &m_St.PosFork2;
+		invFork = INV_FORK_2;
+		di_dstl = IN_DSTL2;
+		di_dstr = IN_DSTR2;
+		di_dstle = IN_DSTLe2;
+		di_dstre = IN_DSTRe2;
+		di_dstlr = IN_DSTLR2;
+		di_dstrr = IN_DSTRR2;
+		di_odstl = IN_ODSTL2;
+		di_odstr = IN_ODSTR2;
+		write_fout_reason = 0;
+
+		/* 동일 캐리지: Trav/Lift 정위치·셀주소는 Fork1과 공유. Position2/PosNo는 Status(Fork2) 담당. */
+		pPos->St_No = m_St.PosFork1.St_No;
+		pPos->Bay_No = m_St.PosFork1.Bay_No;
+		pPos->Level_No = m_St.PosFork1.Level_No;
+		pPos->Position1 = m_St.PosFork1.Position1;
+	}
+	else
+	{
+		pPos = &m_St.PosFork1;
+		invFork = INV_FORK_1;
+		di_dstl = IN_DSTL1;
+		di_dstr = IN_DSTR1;
+		di_dstle = IN_DSTLe1;
+		di_dstre = IN_DSTRe1;
+		di_dstlr = IN_DSTLR1;
+		di_dstrr = IN_DSTRR1;
+		di_odstl = IN_ODSTL1;
+		di_odstr = IN_ODSTR1;
+		write_fout_reason = 1;
+	}
+
+	if (m_St.SRM_Mode.Bit.Setup || m_St.SRM_Mode.Bit.Force)
+	{
+		// 셋업모드  항시 포크 진출가능
+		s_Result_Code_Left = 50;
+		s_Result_Code_Right = 50;
+
+		s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_NONE;
+		s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_NONE;
+
+		m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 1;
+		m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 1;
+	}
+	else if (m_St.SRM_Mode.Bit.Auto || m_St.SRM_Mode.Bit.Manual)
+	{
+		if (pPos->St_No > 0) //현재의 크레인이 스테이션 위로 번호가 있는경우, 즉 스테이션인 경우(내가 새로만든 함수는 이 플래그가 0일때를 안봐도 된다, 중복을 건너뛰므로
+		{
+			nCheckFlag = 0;
+			for (i = 0; i < m_ExtSEnv1.StationEnv.TotalUseCnt; i++)
+			{
+				nTravInPos_Upper = m_ExtSEnv1.StationEnv.StationSet[i].InPosition.TravPos \
+					+ m_ExtSEnv2.TravDrive.InPos_Tolerance + m_ExtSEnv2.TravDrive.InPos_Hysteresis;
+				nTravInPos_Lower = m_ExtSEnv1.StationEnv.StationSet[i].InPosition.TravPos \
+					- m_ExtSEnv2.TravDrive.InPos_Tolerance - m_ExtSEnv2.TravDrive.InPos_Hysteresis;
+                 //StationSet에 Inposition 값 중 .TravPos는 VEXI 스테이션 설정에 저장한 값일 뿐이다.
+				nLiftInPos_Upper = m_ExtSEnv1.StationEnv.StationSet[i].InPosition.LiftPos \
+					+ m_ExtSEnv2.LiftDrive.InPos_Tolerance + m_ExtSEnv2.LiftDrive.InPos_Hysteresis;
+				nLiftInPos_Lower = m_ExtSEnv1.StationEnv.StationSet[i].InPosition.LiftPos \
+					- m_ExtSEnv2.LiftDrive.InPos_Tolerance - m_ExtSEnv2.LiftDrive.InPos_Hysteresis;
+                //승강 정위치 상한선(상위치 아님) 기준에는 VEXI설정 승강위치 + 승강드라이브의 톨러렌스와 히스테리 시스값을 더한 값이 상승 정위치로 들어간다.
+				nLiftInPos_Upper1[0] = nLiftInPos_Upper + m_ExtSEnv1.StationEnv.StationSet[i].LevelUpOffset; //상위치의 상한위치 + 상승 정위치 offset 값 적용
+				nLiftInPos_Lower1[0] = nLiftInPos_Lower + m_ExtSEnv1.StationEnv.StationSet[i].LevelUpOffset; //상위치의 하한위치 + 상승 정위치 offset 값 적용
+
+				nLiftInPos_Upper1[1] = nLiftInPos_Upper + m_ExtSEnv1.StationEnv.StationSet[i].LevelDnOffset; //하위치의 상한위치 + 하강 정위치 offset 값 적용
+				nLiftInPos_Lower1[1] = nLiftInPos_Lower + m_ExtSEnv1.StationEnv.StationSet[i].LevelDnOffset; //하위치의 하한위치 + 하강 정위치 offset 값 적용
+
+				// 정위치 플랙그 확인안하고 위치값으로 정위치 확인하는 이유? 스테이션 정위치는 수동조작 이벤트 시 갱신됨.
+				// 같은 주행위치에 스테이션이 좌우에 있는 경우.
+				if (m_ExtSEnv1.StationEnv.StationSet[i].ForkDepth < 0) //좌측으로 뻗을때
+				{
+					if ((m_St.Inv_St[INV_TRAVEL].Current_Pos <= nTravInPos_Upper) \
+						&& (m_St.Inv_St[INV_TRAVEL].Current_Pos >= nTravInPos_Lower)) //인버터 주행 현재 위치 <= 주행위치 상한선 && 인버터 현재위치 >= 주행위치 하한선
+					{
+						if ((m_St.Inv_St[INV_HOIST].Current_Pos <= nLiftInPos_Upper1[0]) \
+							&& (m_St.Inv_St[INV_HOIST].Current_Pos >= nLiftInPos_Lower1[0])) //인버터 승강 현재 위치 <= 승강 상한위치 + offset값 적용 && 인버터 승강 현재 위치 >= 승강 하한위치 + offset값 적용
+						{
+							// 승강 상위치 풀래그룰 1로 변경
+							nCheckFlag = 1;
+
+							if (pPos->Position2.Bit.ForkLeft3) //포크가 이미 좌측끝에 있으면 더못뻗게 알람
+							{
+								s_Result_Code_Left = 1;
+								s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_8;
+								m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+							}
+							else //포크가 좌측끝이 아니라면
+							{
+								if ((Check_St_ForkOut_DSTx_1(i)) == 0) //스테이션에서 이중입고 검사 통과(검사 하지 않음)
+								{
+									s_Result_Code_Left = 2; //미들 위치로 뻗는다
+									s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_NONE; //진출금지 해제
+									m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 1;
+								}
+								else //스테이션에서 이중입고 검사를 실시할떄
+								{
+									// 이중입고감지
+									if (pPos->Position2.Bit.ForkCenter) //포크가 센터인 경우
+									{
+										if (m_ExtSEnv.Machine.mType.Fork_Type == FORK_TYPE_SINGLE_DEEP) //싱글딥 타입인 경우
+										{
+											if (Get_DI_State(di_dstl)) //DSTL이 감지되는 경우
+											{
+												s_Result_Code_Left = 3;
+												s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_4;
+											}
+											else
+											{
+												if (Get_DI_State(di_dstle))
+												{
+													s_Result_Code_Left = 4;
+													s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_5;
+												}
+												else
+												{
+													s_Result_Code_Left = 5;
+													s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_4;
+												}
+											}
+										}
+										else
+										{
+											/* 2POS/3POS 스테이션 센터: DSTL — 이후 3POS 게이트가 매칭 단까지 제한 */
+											if (Get_DI_State(di_dstl))
+											{
+												s_Result_Code_Left = 6;
+												s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_4;
+												m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+											}
+											else
+											{
+												s_Result_Code_Left = 23;
+												s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_NONE;
+												m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 1;
+											}
+										}
+
+										if (m_ExtSEnv.Machine.mType.Fork_Type == FORK_TYPE_SINGLE_DEEP)
+											m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+									}
+									else //포크가 센터가 아닌경우 뻗을 수 있음
+									{
+										s_Result_Code_Left = 2;
+										s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_NONE;
+										m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 1;
+									}
+								}
+							}
+						} //승강이 상위치의 상하한 위치 offset 검사를 통과하고 하위치의 상하한 offset 검사를 하는 경우에 대한 case 문임
+						else if ((m_St.Inv_St[INV_HOIST].Current_Pos <= nLiftInPos_Upper1[1]) \
+							&& (m_St.Inv_St[INV_HOIST].Current_Pos >= nLiftInPos_Lower1[1]))
+						{
+							// 승강 하위치
+							nCheckFlag = 2;
+
+							if (pPos->Position2.Bit.ForkLeft3) //포그가 왼쪽으로 다 뻗어있는 경우
+							{
+								s_Result_Code_Left = 7;
+								s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_8;
+								m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+							}
+							else //포크가 왼쪽으로 다뻗은 경우가 아닌경우
+							{
+								// 승강하위치 - 정위치확인
+								if (m_St.Inv_St[invFork].Status1.GoodsFlag_Or_MoveHome) //주행승강 홈복귀할때 error 띄움
+								{
+									s_Result_Code_Left = 8;
+									s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_3;
+									m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+								}
+								else //주행 승강이 홈복귀가 아닌경우에 뻗을 수 있게 하고, 포크 진출 허용
+								{
+									s_Result_Code_Left = 9;
+									s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_NONE;
+									m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 1;
+								}
+							}
+						}
+						else // 승강이 하위치의 상하한 offset 범위에 없는 경우
+						{
+							s_Result_Code_Left = 10;
+							s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_2;
+							m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+						}
+					}//주행이 인포지션에 있지 않은 경우
+					else
+					{
+						s_Result_Code_Left = 11;
+						s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_1;
+						m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+					}
+
+				}
+
+				if (nCheckFlag != 0)
+				{
+					// 승강 정위치 확인 및 포크 진출 처리 완료.
+					// 인터락 확인 추가 여부??
+					break;
+				}
+			}
+
+			nCheckFlag = 0;
+			for (i = 0; i < m_ExtSEnv1.StationEnv.TotalUseCnt; i++)
+			{
+				nTravInPos_Upper = m_ExtSEnv1.StationEnv.StationSet[i].InPosition.TravPos \
+					+ m_ExtSEnv2.TravDrive.InPos_Tolerance + m_ExtSEnv2.TravDrive.InPos_Hysteresis;
+				nTravInPos_Lower = m_ExtSEnv1.StationEnv.StationSet[i].InPosition.TravPos \
+					- m_ExtSEnv2.TravDrive.InPos_Tolerance - m_ExtSEnv2.TravDrive.InPos_Hysteresis;
+
+				nLiftInPos_Upper = m_ExtSEnv1.StationEnv.StationSet[i].InPosition.LiftPos \
+					+ m_ExtSEnv2.LiftDrive.InPos_Tolerance + m_ExtSEnv2.LiftDrive.InPos_Hysteresis;
+				nLiftInPos_Lower = m_ExtSEnv1.StationEnv.StationSet[i].InPosition.LiftPos \
+					- m_ExtSEnv2.LiftDrive.InPos_Tolerance - m_ExtSEnv2.LiftDrive.InPos_Hysteresis;
+
+				nLiftInPos_Upper1[0] = nLiftInPos_Upper + m_ExtSEnv1.StationEnv.StationSet[i].LevelUpOffset;
+				nLiftInPos_Lower1[0] = nLiftInPos_Lower + m_ExtSEnv1.StationEnv.StationSet[i].LevelUpOffset;
+
+				nLiftInPos_Upper1[1] = nLiftInPos_Upper + m_ExtSEnv1.StationEnv.StationSet[i].LevelDnOffset;
+				nLiftInPos_Lower1[1] = nLiftInPos_Lower + m_ExtSEnv1.StationEnv.StationSet[i].LevelDnOffset;
+
+				if (m_ExtSEnv1.StationEnv.StationSet[i].ForkDepth > 0)
+				{
+					if ((m_St.Inv_St[INV_TRAVEL].Current_Pos <= nTravInPos_Upper) \
+						&& (m_St.Inv_St[INV_TRAVEL].Current_Pos >= nTravInPos_Lower))
+					{
+						if ((m_St.Inv_St[INV_HOIST].Current_Pos <= nLiftInPos_Upper1[0]) \
+							&& (m_St.Inv_St[INV_HOIST].Current_Pos >= nLiftInPos_Lower1[0]))
+						{
+							// 승강 상위치
+							nCheckFlag = 1;
+
+							if (pPos->Position2.Bit.ForkRight3)
+							{
+								// 우 끝위치인 경우, 포크 우측 진출 불가
+								s_Result_Code_Right = 1;
+								s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_8;
+								m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+							}
+							else
+							{
+								if ((Check_St_ForkOut_DSTx_1(i)) == 0)
+								{
+									s_Result_Code_Right = 2;
+									s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_NONE;
+									m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 1;
+								}
+								else
+								{
+									// 이중입고감지
+									if (pPos->Position2.Bit.ForkCenter)
+									{
+										if (m_ExtSEnv.Machine.mType.Fork_Type == FORK_TYPE_SINGLE_DEEP)
+										{
+											if (Get_DI_State(di_dstr))
+											{
+												s_Result_Code_Right = 3;
+												s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_4;
+											}
+											else
+											{
+												if (Get_DI_State(di_dstre))
+												{
+													s_Result_Code_Right = 4;
+													s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_5;
+												}
+												else
+												{
+													s_Result_Code_Right = 5;
+													s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_4;
+												}
+											}
+										}
+										else
+										{
+											/* 2POS/3POS 스테이션 센터: DSTR — 이후 3POS 게이트가 매칭 단까지 제한 */
+											if (Get_DI_State(di_dstr))
+											{
+												s_Result_Code_Right = 6;
+												s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_4;
+												m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+											}
+											else
+											{
+												s_Result_Code_Right = 23;
+												s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_NONE;
+												m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 1;
+											}
+										}
+
+										if (m_ExtSEnv.Machine.mType.Fork_Type == FORK_TYPE_SINGLE_DEEP)
+											m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+									}
+									else
+									{
+										s_Result_Code_Right = 2;
+										s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_NONE;
+										m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 1;
+									}
+								}
+							}
+						}
+						else if ((m_St.Inv_St[INV_HOIST].Current_Pos <= nLiftInPos_Upper1[1]) \
+							&& (m_St.Inv_St[INV_HOIST].Current_Pos >= nLiftInPos_Lower1[1]))
+						{
+							// 승강 하위치
+							nCheckFlag = 2;
+
+							if (pPos->Position2.Bit.ForkRight3)
+							{
+								// 우 끝위치인 경우, 포크 우측 진출 불가
+								s_Result_Code_Right = 7;
+								s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_8;
+								m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+							}
+							else
+							{
+								// 승강하위치 - 정위치확인
+								if (m_St.Inv_St[invFork].Status1.GoodsFlag_Or_MoveHome)
+								{
+									s_Result_Code_Right = 8;
+									s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_3;
+									m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+								}
+								else
+								{
+									s_Result_Code_Right = 9;
+									s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_NONE;
+									m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 1;
+								}
+							}
+						}
+						else
+						{
+							s_Result_Code_Right = 10;
+							s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_2;
+							m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+						}
+					}
+					else
+					{
+						s_Result_Code_Right = 11;
+						s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_1;
+						m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+					}
+				}
+
+				if (nCheckFlag != 0)
+				{
+					// 승강 정위치 확인 및 포크 진출 처리 완료.
+					// 인터락 확인 추가 여부??
+					break;
+				}
+			}
+		}
+		else // pPos->St_No == 0 스테이션 넘버가 0이면 랙으로 인식한다.
+		{
+			// Rack 
+			if (1/*m_St.Inv_St[INV_TRAV].Status1.InPosition \
+				&& m_St.Inv_St[INV_LIFT].Status1.InPosition*/)
+			{
+				if (m_ExtSEnv.Machine.mType.Fork_Type == FORK_TYPE_SINGLE_DEEP)
+				{
+					if (pPos->Position1.Bit.Trav_Left)
+					{
+						if (pPos->Position1.Bit.LiftUp_Left \
+							|| pPos->Position1.Bit.LiftDown_Left)
+						{
+							if (m_ExtSEnv2.ForkDrive.ForkPosDepth.mFEL == 0)
+							{
+								// 포크 좌측 정위치 설정값이 0이면, 진출 불가 처리
+								s_Result_Code_Left = 12;
+								s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_8;
+								m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+							}
+							else
+							{
+								// 포크 위치에 따라 처리해야 함.
+								if (pPos->Position2.Bit.ForkLeft3)
+								{
+									// 포크 좌측 정위치이면, 포크 우측 진출 불가
+									s_Result_Code_Left = 13;
+									s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_8;
+									m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+								}
+								else
+								{
+									if (pPos->Position1.Bit.LiftUp_Left)
+									{
+										if (Check_DSTx_Sensor(nForkId, FORK_MOVE_LEFT))
+										{
+											if (pPos->Position2.Bit.ForkCenter)
+											{
+												if (Get_DI_State(di_dstl))
+												{
+													s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_4;
+												}
+												else
+												{
+													s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_5;
+												}
+												s_Result_Code_Left = 14;
+												m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+											}
+											else
+											{
+												s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_NONE;
+												s_Result_Code_Left = 15;
+												m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 1;
+											}
+										}
+										else
+										{
+											s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_NONE;
+											s_Result_Code_Left = 15;
+											m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 1;
+										}
+									}
+									else if (pPos->Position1.Bit.LiftDown_Left)
+									{
+										if (m_St.Inv_St[invFork].Status1.GoodsFlag_Or_MoveHome)
+										{
+											// 승강 하위치에서 캐리지에 화물이 실려있는 경우, 포크 진출 금지
+											s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_3;
+											s_Result_Code_Left = 16;
+											m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+										}
+										else
+										{
+											s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_NONE;
+											s_Result_Code_Left = 17;
+											m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 1;
+										}
+									}
+
+									if (m_St.Inv_St[invFork].Status1.ForkOut_Left_OK)
+									{
+										memset((INT08U*)&nTmpRackPostion, 0, sizeof(CellPosSTR));
+
+										nTmpRackPostion.Row_ID = 1;
+										nTmpRackPostion.Bay_ID = pPos->Bay_No;
+										nTmpRackPostion.Level_ID = pPos->Level_No;
+
+										if (Check_Prohibit_Rack(&nTmpRackPostion))
+										{
+											s_Result_Code_Left = 20;
+											s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_11;
+
+											m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+										}
+									}
+								}
+							}
+						}
+						else
+						{
+							s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_2;
+							s_Result_Code_Left = 18;
+							m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+						}
+					}
+					else
+					{
+						s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_1;
+						s_Result_Code_Left = 19;
+						m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+					}
+
+					if (pPos->Position1.Bit.Trav_Right)
+					{
+						// 포크 위치에 따라 처리해야 함.
+						if (pPos->Position1.Bit.LiftUp_Right \
+							|| pPos->Position1.Bit.LiftDown_Right)
+						{
+							if (m_ExtSEnv2.ForkDrive.ForkPosDepth.mFER == 0)
+							{
+								// 포크 좌측 정위치 설정값이 0이면, 진출 불가 처리
+								s_Result_Code_Right = 12;
+								s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_9;
+								m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+							}
+							else
+							{
+								if (pPos->Position2.Bit.ForkRight3)
+								{
+									// 포크 우측 정위치이면, 포크 우측 진출 불가
+									s_Result_Code_Right = 13;
+									s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_9;
+									m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+								}
+								else
+								{
+									if (pPos->Position1.Bit.LiftUp_Right)
+									{
+										if (Check_DSTx_Sensor(nForkId, FORK_MOVE_RIGHT))
+										{
+											if (pPos->Position2.Bit.ForkCenter)
+											{
+												if (Get_DI_State(di_dstr))
+												{
+													s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_4;
+												}
+												else
+												{
+													s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_5;
+												}
+												s_Result_Code_Right = 14;
+												m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+											}
+											else
+											{
+												s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_NONE;
+												s_Result_Code_Right = 15;
+												m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 1;
+											}
+										}
+										else
+										{
+											s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_NONE;
+											s_Result_Code_Right = 15;
+											m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 1;
+										}
+
+									}
+									else if (pPos->Position1.Bit.LiftDown_Right)
+									{
+										if (m_St.Inv_St[invFork].Status1.GoodsFlag_Or_MoveHome)
+										{
+											s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_3;
+											s_Result_Code_Right = 16;
+											m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+										}
+										else
+										{
+											s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_NONE;
+											s_Result_Code_Right = 17;
+											m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 1;
+										}
+									}
+
+									if (m_St.Inv_St[invFork].Status1.ForkOut_Right_OK)
+									{
+										memset((INT08U*)&nTmpRackPostion, 0, sizeof(CellPosSTR));
+
+										nTmpRackPostion.Row_ID = 2;
+										nTmpRackPostion.Bay_ID = pPos->Bay_No;
+										nTmpRackPostion.Level_ID = pPos->Level_No;
+
+										if (Check_Prohibit_Rack(&nTmpRackPostion))
+										{
+											s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_11;
+											s_Result_Code_Right = 20;
+											m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+										}
+									}
+								}
+							}
+						}
+						else
+						{
+							s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_2;
+							s_Result_Code_Right = 18;
+							m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+						}
+					}
+					else
+					{
+						s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_1;
+						s_Result_Code_Right = 19;
+						m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+					}
+				}
+				else if ((m_ExtSEnv.Machine.mType.Fork_Type == FORK_TYPE_DOUBLE_DEEP_2POS) \
+					|| (m_ExtSEnv.Machine.mType.Fork_Type == FORK_TYPE_DOUBLE_DEEP_3POS))
+				{
+					if (m_ExtSEnv2.ForkDrive.ForkPosDepth.mFHL == 0)
+					{
+						// 좌측 싱글딥 포크 정위치값은 0이 될 수 없음.
+						// 미설정 상태. 진출불가 처리.
+						s_Result_Code_Left = 21;
+						s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_8;
+						m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+					}
+					else
+					{
+						if (pPos->Position1.Bit.Trav_Left)
+						{
+							if (pPos->Position1.Bit.LiftUp_Left)
+							{
+								// 포크 위치에 따라 처리해야 함.
+								// 승강 상위치에서 이중입고 확인
+								if (pPos->Fork_PosNo == 0)
+								{
+									// 포크 중심
+									if (Get_DI_State(di_dstl))
+									{
+										s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_4;
+										s_Result_Code_Left = 22;
+										m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+									}
+									else
+									{
+										s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_NONE;
+										s_Result_Code_Left = 23;
+										m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 1;
+									}
+								}
+								else if (pPos->Fork_PosNo == (-1))
+								{
+									/* 좌1 Half: 2POS→Full(mFEL), 3POS→Mid(mFML) */
+									if (pPos->Position2.Bit.ForkLeft1)
+									{
+										INT16S next_depth = (m_ExtSEnv.Machine.mType.Fork_Type == FORK_TYPE_DOUBLE_DEEP_3POS) \
+											? m_ExtSEnv2.ForkDrive.ForkPosDepth.mFML \
+											: m_ExtSEnv2.ForkDrive.ForkPosDepth.mFEL;
+
+										if (next_depth == 0)
+										{
+											s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_8;
+											s_Result_Code_Left = 24;
+											m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+										}
+										else if (Get_DI_State(di_dstlr))
+										{
+											s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_6;
+											s_Result_Code_Left = 25;
+											m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+										}
+										else
+										{
+											s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_NONE;
+											s_Result_Code_Left = 26;
+											m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 1;
+										}
+									}
+									else
+									{
+										s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_NONE;
+										s_Result_Code_Left = 27;
+										m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 1;
+									}
+								}
+								else if (pPos->Fork_PosNo == (-2))
+								{
+									if (m_ExtSEnv.Machine.mType.Fork_Type == FORK_TYPE_DOUBLE_DEEP_3POS)
+									{
+										/* 3POS 좌 Mid(FML): 더 나가면 Full. Mid 정위치면 FEL/DSTLR 확인 */
+										if (pPos->Position2.Bit.ForkLeft2)
+										{
+											if (m_ExtSEnv2.ForkDrive.ForkPosDepth.mFEL == 0)
+											{
+												s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_8;
+												s_Result_Code_Left = 28;
+												m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+											}
+											else if (Get_DI_State(di_dstlr))
+											{
+												s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_6;
+												s_Result_Code_Left = 25;
+												m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+											}
+											else
+											{
+												s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_NONE;
+												s_Result_Code_Left = 29;
+												m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 1;
+											}
+										}
+										else
+										{
+											s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_NONE;
+											s_Result_Code_Left = 29;
+											m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 1;
+										}
+									}
+									else
+									{
+										/* 2POS 좌2 = Full 끝단 */
+										if (pPos->Position2.Bit.ForkLeft3)
+										{
+											s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_8;
+											s_Result_Code_Left = 28;
+											m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+										}
+										else
+										{
+											s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_NONE;
+											s_Result_Code_Left = 29;
+											m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 1;
+										}
+									}
+								}
+								else if ((pPos->Fork_PosNo == (-3)) \
+									&& (m_ExtSEnv.Machine.mType.Fork_Type == FORK_TYPE_DOUBLE_DEEP_3POS))
+								{
+									/* 3POS 좌 Full(FEL) 끝 */
+									if (pPos->Position2.Bit.ForkLeft3)
+									{
+										s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_8;
+										s_Result_Code_Left = 28;
+										m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+									}
+									else
+									{
+										s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_NONE;
+										s_Result_Code_Left = 29;
+										m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 1;
+									}
+								}
+							}
+							else if (pPos->Position1.Bit.LiftDown_Left)
+							{
+								if (pPos->Fork_PosNo == 0)
+								{
+									// 포크 중심
+									if (m_St.Inv_St[invFork].Status1.GoodsFlag_Or_MoveHome)
+									{
+										s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_3;
+										s_Result_Code_Left = 30;
+										m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+									}
+									else
+									{
+										s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_NONE;
+										s_Result_Code_Left = 31;
+										m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 1;
+									}
+								}
+								else if (pPos->Fork_PosNo == (-1))
+								{
+									if (pPos->Position2.Bit.ForkLeft1)
+									{
+										INT16S next_depth = (m_ExtSEnv.Machine.mType.Fork_Type == FORK_TYPE_DOUBLE_DEEP_3POS) \
+											? m_ExtSEnv2.ForkDrive.ForkPosDepth.mFML \
+											: m_ExtSEnv2.ForkDrive.ForkPosDepth.mFEL;
+
+										if (next_depth == 0)
+										{
+											s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_8;
+											s_Result_Code_Left = 32;
+											m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+										}
+										else if (Get_DI_State(di_odstl))
+										{
+											s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_7;
+											s_Result_Code_Left = 33;
+											m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+										}
+										else
+										{
+											s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_NONE;
+											s_Result_Code_Left = 34;
+											m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 1;
+										}
+									}
+									else
+									{
+										s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_NONE;
+										s_Result_Code_Left = 35;
+										m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 1;
+									}
+								}
+								else if (pPos->Fork_PosNo == (-2))
+								{
+									if (m_ExtSEnv.Machine.mType.Fork_Type == FORK_TYPE_DOUBLE_DEEP_3POS)
+									{
+										/* 3POS 하위치 Mid: Full로 더 나갈 때 ODST */
+										if (pPos->Position2.Bit.ForkLeft2)
+										{
+											if (m_ExtSEnv2.ForkDrive.ForkPosDepth.mFEL == 0)
+											{
+												s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_8;
+												s_Result_Code_Left = 36;
+												m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+											}
+											else if (Get_DI_State(di_odstl))
+											{
+												s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_7;
+												s_Result_Code_Left = 33;
+												m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+											}
+											else
+											{
+												s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_NONE;
+												s_Result_Code_Left = 37;
+												m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 1;
+											}
+										}
+										else
+										{
+											s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_NONE;
+											s_Result_Code_Left = 37;
+											m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 1;
+										}
+									}
+									else
+									{
+										if (pPos->Position2.Bit.ForkLeft3)
+										{
+											s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_8;
+											s_Result_Code_Left = 36;
+											m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+										}
+										else
+										{
+											s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_NONE;
+											s_Result_Code_Left = 37;
+											m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 1;
+										}
+									}
+								}
+								else if ((pPos->Fork_PosNo == (-3)) \
+									&& (m_ExtSEnv.Machine.mType.Fork_Type == FORK_TYPE_DOUBLE_DEEP_3POS))
+								{
+									if (pPos->Position2.Bit.ForkLeft3)
+									{
+										s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_8;
+										s_Result_Code_Left = 36;
+										m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+									}
+									else
+									{
+										s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_NONE;
+										s_Result_Code_Left = 37;
+										m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 1;
+									}
+								}
+							}
+							else
+							{
+								s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_2;
+								s_Result_Code_Left = 38;
+								m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+							}
+
+							if (m_St.Inv_St[invFork].Status1.ForkOut_Left_OK)
+							{
+								memset((INT08U*)&nTmpRackPostion, 0, sizeof(CellPosSTR));
+
+								nTmpRackPostion.Bay_ID = pPos->Bay_No;
+								nTmpRackPostion.Level_ID = pPos->Level_No;
+
+								/* 금지랙: 좌 Center→Row2, Half/Mid/Full→Row1 */
+								if (pPos->Position2.Bit.ForkCenter)
+								{
+									nTmpRackPostion.Row_ID = 2;
+									if (Check_Prohibit_Rack(&nTmpRackPostion))
+									{
+										s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_11;
+										s_Result_Code_Left = 40;
+										m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+									}
+								}
+								else if (pPos->Position2.Bit.ForkLeft1 \
+									|| pPos->Position2.Bit.ForkLeft2 \
+									|| pPos->Position2.Bit.ForkLeft3)
+								{
+									nTmpRackPostion.Row_ID = 1;
+									if (Check_Prohibit_Rack(&nTmpRackPostion))
+									{
+										s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_11;
+										s_Result_Code_Left = 41;
+										m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+									}
+								}
+							}
+						}
+						else
+						{
+							s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_1;
+							s_Result_Code_Left = 39;
+							m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+						}
+					}
+
+					if (m_ExtSEnv2.ForkDrive.ForkPosDepth.mFHR == 0)
+					{
+						// 좌측 싱글딥 포크 정위치값은 0이 될 수 없음.
+						// 미설정 상태. 진출불가 처리.
+						s_Result_Code_Right = 21;
+						s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_9;
+						m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+					}
+					else
+					{
+						if (pPos->Position1.Bit.Trav_Right)
+						{
+							if (pPos->Position1.Bit.LiftUp_Right)
+							{
+								// 승강 상위치에서는 이중입고 센서 확인
+								// 포크 위치에 따라 처리해야 함.
+								if (pPos->Fork_PosNo == 0)
+								{
+									// 중심
+									if (Get_DI_State(di_dstr))
+									{
+										s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_4;
+										s_Result_Code_Right = 22;
+										m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+									}
+									else
+									{
+										s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_NONE;
+										s_Result_Code_Right = 23;
+										m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 1;
+									}
+								}
+								else if (pPos->Fork_PosNo == 1)
+								{
+									/* 우1 Half: 2POS→Full(mFER), 3POS→Mid(mFMR) */
+									if (pPos->Position2.Bit.ForkRight1)
+									{
+										INT16S next_depth = (m_ExtSEnv.Machine.mType.Fork_Type == FORK_TYPE_DOUBLE_DEEP_3POS) \
+											? m_ExtSEnv2.ForkDrive.ForkPosDepth.mFMR \
+											: m_ExtSEnv2.ForkDrive.ForkPosDepth.mFER;
+
+										if (next_depth == 0)
+										{
+											s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_9;
+											s_Result_Code_Right = 24;
+											m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+										}
+										else if (Get_DI_State(di_dstrr))
+										{
+											s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_6;
+											s_Result_Code_Right = 25;
+											m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+										}
+										else
+										{
+											s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_NONE;
+											s_Result_Code_Right = 26;
+											m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 1;
+										}
+									}
+									else
+									{
+										s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_NONE;
+										s_Result_Code_Right = 27;
+										m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 1;
+									}
+								}
+								else if (pPos->Fork_PosNo == 2)
+								{
+									if (m_ExtSEnv.Machine.mType.Fork_Type == FORK_TYPE_DOUBLE_DEEP_3POS)
+									{
+										/* 3POS 우 Mid(FMR) → Full */
+										if (pPos->Position2.Bit.ForkRight2)
+										{
+											if (m_ExtSEnv2.ForkDrive.ForkPosDepth.mFER == 0)
+											{
+												s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_9;
+												s_Result_Code_Right = 28;
+												m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+											}
+											else if (Get_DI_State(di_dstrr))
+											{
+												s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_6;
+												s_Result_Code_Right = 25;
+												m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+											}
+											else
+											{
+												s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_NONE;
+												s_Result_Code_Right = 29;
+												m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 1;
+											}
+										}
+										else
+										{
+											s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_NONE;
+											s_Result_Code_Right = 29;
+											m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 1;
+										}
+									}
+									else
+									{
+										/* 2POS 우2 = Full 끝단 */
+										if (pPos->Position2.Bit.ForkRight3)
+										{
+											s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_9;
+											s_Result_Code_Right = 28;
+											m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+										}
+										else
+										{
+											s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_NONE;
+											s_Result_Code_Right = 29;
+											m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 1;
+										}
+									}
+								}
+								else if ((pPos->Fork_PosNo == 3) \
+									&& (m_ExtSEnv.Machine.mType.Fork_Type == FORK_TYPE_DOUBLE_DEEP_3POS))
+								{
+									if (pPos->Position2.Bit.ForkRight3)
+									{
+										s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_9;
+										s_Result_Code_Right = 28;
+										m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+									}
+									else
+									{
+										s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_NONE;
+										s_Result_Code_Right = 29;
+										m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 1;
+									}
+								}
+							}
+							else if (pPos->Position1.Bit.LiftDown_Right)
+							{
+								if (pPos->Fork_PosNo == 0)
+								{
+									// 중심
+									if (m_St.Inv_St[invFork].Status1.GoodsFlag_Or_MoveHome)
+									{
+										s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_3;
+										s_Result_Code_Right = 30;
+										m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+									}
+									else
+									{
+										s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_NONE;
+										s_Result_Code_Right = 31;
+										m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 1;
+									}
+								}
+								else if (pPos->Fork_PosNo == 1)
+								{
+									if (pPos->Position2.Bit.ForkRight1)
+									{
+										INT16S next_depth = (m_ExtSEnv.Machine.mType.Fork_Type == FORK_TYPE_DOUBLE_DEEP_3POS) \
+											? m_ExtSEnv2.ForkDrive.ForkPosDepth.mFMR \
+											: m_ExtSEnv2.ForkDrive.ForkPosDepth.mFER;
+
+										if (next_depth == 0)
+										{
+											s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_9;
+											s_Result_Code_Right = 32;
+											m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+										}
+										else if (Get_DI_State(di_odstr))
+										{
+											s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_7;
+											s_Result_Code_Right = 33;
+											m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+										}
+										else
+										{
+											s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_NONE;
+											s_Result_Code_Right = 34;
+											m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 1;
+										}
+									}
+									else
+									{
+										s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_NONE;
+										s_Result_Code_Right = 35;
+										m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 1;
+									}
+								}
+								else if (pPos->Fork_PosNo == 2)
+								{
+									if (m_ExtSEnv.Machine.mType.Fork_Type == FORK_TYPE_DOUBLE_DEEP_3POS)
+									{
+										if (pPos->Position2.Bit.ForkRight2)
+										{
+											if (m_ExtSEnv2.ForkDrive.ForkPosDepth.mFER == 0)
+											{
+												s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_9;
+												s_Result_Code_Right = 36;
+												m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+											}
+											else if (Get_DI_State(di_odstr))
+											{
+												s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_7;
+												s_Result_Code_Right = 33;
+												m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+											}
+											else
+											{
+												s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_NONE;
+												s_Result_Code_Right = 37;
+												m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 1;
+											}
+										}
+										else
+										{
+											s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_NONE;
+											s_Result_Code_Right = 37;
+											m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 1;
+										}
+									}
+									else
+									{
+										if (pPos->Position2.Bit.ForkRight3)
+										{
+											s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_9;
+											s_Result_Code_Right = 36;
+											m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+										}
+										else
+										{
+											s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_NONE;
+											s_Result_Code_Right = 37;
+											m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 1;
+										}
+									}
+								}
+								else if ((pPos->Fork_PosNo == 3) \
+									&& (m_ExtSEnv.Machine.mType.Fork_Type == FORK_TYPE_DOUBLE_DEEP_3POS))
+								{
+									if (pPos->Position2.Bit.ForkRight3)
+									{
+										s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_9;
+										s_Result_Code_Right = 36;
+										m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+									}
+									else
+									{
+										s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_NONE;
+										s_Result_Code_Right = 37;
+										m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 1;
+									}
+								}
+							}
+							else
+							{
+								s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_2;
+								s_Result_Code_Right = 38;
+								m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+							}
+
+							if (m_St.Inv_St[invFork].Status1.ForkOut_Right_OK)
+							{
+								memset((INT08U*)&nTmpRackPostion, 0, sizeof(CellPosSTR));
+
+								nTmpRackPostion.Bay_ID = pPos->Bay_No;
+								nTmpRackPostion.Level_ID = pPos->Level_No;
+
+								/* 금지랙: 우 Center→Row3, Half/Mid/Full→Row4 */
+								if (pPos->Position2.Bit.ForkCenter)
+								{
+									nTmpRackPostion.Row_ID = 3;
+									if (Check_Prohibit_Rack(&nTmpRackPostion))
+									{
+										s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_11;
+										s_Result_Code_Right = 40;
+										m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+									}
+								}
+								else if (pPos->Position2.Bit.ForkRight1 \
+									|| pPos->Position2.Bit.ForkRight2 \
+									|| pPos->Position2.Bit.ForkRight3)
+								{
+									nTmpRackPostion.Row_ID = 4;
+									if (Check_Prohibit_Rack(&nTmpRackPostion))
+									{
+										s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_11;
+										s_Result_Code_Right = 41;
+										m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+									}
+								}
+							}
+						}
+						else
+						{
+							s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_1;
+							s_Result_Code_Right = 39;
+							m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+						}
+					}
+				}
+			}
+			else
+			{
+				m_St.Inv_St[invFork].Status1.ForkOut_Left_OK = 0;
+				m_St.Inv_St[invFork].Status1.ForkOut_Right_OK = 0;
+
+				s_Result_Code_Left = 100;
+				s_Result_Code_Right = 100;
+
+				s_Impossible_Code_Left = FOUT_IMPOSSIBLE_REASON_1;
+				s_Impossible_Code_Right = FOUT_IMPOSSIBLE_REASON_1;
+			}
+		}
+	}
+
+	/* 3POS: 스테이션 ForkDepth↔FHL/FML/FEL 매칭 단 초과 진출 금지 (Setup/Force 제외) */
+	if ((m_St.SRM_Mode.Bit.Setup == 0) && (m_St.SRM_Mode.Bit.Force == 0))
+	{
+		RackSetting_Apply3PosStationDepthGate(pPos, invFork,
+			&s_Impossible_Code_Left, &s_Impossible_Code_Right,
+			&s_Result_Code_Left, &s_Result_Code_Right);
+	}
+
+	if (write_fout_reason)
+	{
+		m_pgmEnv.FOUT_Impossible_Reason_L = s_Impossible_Code_Left;
+		m_pgmEnv.FOUT_Impossible_Reason_R = s_Impossible_Code_Right;
+	}
+
+	/*
+	Set_TestStatus(DEBUG_STR_48, s_Force_ForkOut_Enable);
+	Set_TestStatus(DEBUG_STR_49, m_St.Inv_St[invFork].Status1.ForkOut_Left_OK);
+	Set_TestStatus(DEBUG_STR_50, s_Result_Code_Left);
+	Set_TestStatus(DEBUG_STR_51, s_Impossible_Code_Left);
+	Set_TestStatus(DEBUG_STR_52, m_St.Inv_St[invFork].Status1.ForkOut_Right_OK);
+	Set_TestStatus(DEBUG_STR_53, s_Result_Code_Right);
+	Set_TestStatus(DEBUG_STR_54, s_Impossible_Code_Right);
+	*/
+}
+
 void RackSetting_CheckForkOutEnable(void)
 {
-	RackSetting_InPosBits_t inpos;
-	INT08U deep_relax = 0, forbid_left = 0;
-	INT08U st, lv;
-	INT16U bay;
-	INT08U rc = 0, imp = 0;
-	INT08U left_ok = 0, right_ok = 0;
-	INT08U lift_up;
-	CellPosSTR cell;
-	INT08U pr;
-
-	if(m_St.SRM_Mode.Bit.Setup || m_St.SRM_Mode.Bit.Force)
+	RackSetting_CheckForkOutEnableOne(POS_FORK_1);
+	if (m_ExtSEnv.Machine.mType.Fork_Count == 2)
 	{
-		m_St.Inv_St[INV_FORK_1].Status1.ForkOut_Left_OK = 1;
-		m_St.Inv_St[INV_FORK_1].Status1.ForkOut_Right_OK = 1;
-		return;
+		RackSetting_CheckForkOutEnableOne(POS_FORK_2);
 	}
-
-	if(!(m_St.SRM_Mode.Bit.Auto || m_St.SRM_Mode.Bit.Manual))
-	{
-		m_St.Inv_St[INV_FORK_1].Status1.ForkOut_Left_OK = 0;
-		m_St.Inv_St[INV_FORK_1].Status1.ForkOut_Right_OK = 0;
-		return;
-	}
-
-	RackSetting_GetForkPolicy(&deep_relax, &forbid_left);
-	RackSetting_FillInposFromSt(&inpos);
-
-	st = m_St.PosFork1.St_No;
-	bay = m_St.PosFork1.Bay_No;
-	lv = m_St.PosFork1.Level_No;
-
-	// 좌
-	if(inpos.Trav_Left && (inpos.LiftUp_Left || inpos.LiftDown_Left))
-	{
-		lift_up = inpos.LiftUp_Left ? 1 : 0;
-		if(RackSetting_CanForkOut(1, lift_up, st, bay, lv, &inpos, forbid_left, &rc))
-		{
-			if(RackSetting_SensorForkOk(1, lift_up, deep_relax, &imp))
-				left_ok = 1;
-		}
-	}
-
-	// 우
-	if(inpos.Trav_Right && (inpos.LiftUp_Right || inpos.LiftDown_Right))
-	{
-		lift_up = inpos.LiftUp_Right ? 1 : 0;
-		if(RackSetting_CanForkOut(0, lift_up, st, bay, lv, &inpos, 0, &rc))
-		{
-			if(RackSetting_SensorForkOk(0, lift_up, deep_relax, &imp))
-				right_ok = 1;
-		}
-	}
-
-	// 금지랙(현재 칸) — 스테이션 대상 셀은 Station 채움
-	memset(&cell, 0, sizeof(cell));
-	cell.Station = st;
-	cell.Bay_ID = bay;
-	cell.Level_ID = lv;
-	cell.Row_ID = m_St.PosFork1.Row_ID;
-	pr = Check_Prohibit_Rack(&cell);
-	if(pr)
-	{
-		left_ok = 0;
-		right_ok = 0;
-		imp = FOUT_IMPOSSIBLE_REASON_11;
-		(void)rc;
-	}
-
-	m_St.Inv_St[INV_FORK_1].Status1.ForkOut_Left_OK = left_ok ? 1 : 0;
-	m_St.Inv_St[INV_FORK_1].Status1.ForkOut_Right_OK = right_ok ? 1 : 0;
-
-#if RACKSETTING_LOG
-	if((!left_ok) || (!right_ok))
-	{
-		printf("[RackSetting] ForkEnable L=%u R=%u rc=%u imp=%u deep=%u forbL=%u St%u Bay%u Lv%u\r\n",
-			(unsigned)left_ok, (unsigned)right_ok, (unsigned)rc, (unsigned)imp,
-			(unsigned)deep_relax, (unsigned)forbid_left,
-			(unsigned)st, (unsigned)bay, (unsigned)lv);
-	}
-#endif
-	(void)imp;
 }
+
+
