@@ -164,7 +164,8 @@ INT08U RackSetting_StepBay(INT08U side, INT08U forward, INT32S cur_bay_pos, INT3
 						   INT08U level_no, INT32S* target_pos, INT16U* target_id, INT08U* target_kind);		//261209_PCE 추가
 INT08U RackSetting_StepLevel(INT08U side, INT08U forward, INT32S cur_level_pos, INT32S offset, INT32S margin,
 							 INT16U bay_no, INT08U has_goods,
-							 INT32S* target_pos, INT08U* target_level, INT08U* target_kind);		//261209_PCE 추가
+							 INT32S cur_trav_pos, INT32S trav_tol,
+							 INT32S* target_pos, INT08U* target_level, INT08U* target_kind);		//261209_PCE / 261210_PCE
 
 //261209_PCE 추가 — 0 = 기존 현장/판정 코드 운용, 1 = RackSetting 신규 경로 운용
 #ifndef TEST_PCE_RACKSETTING

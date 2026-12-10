@@ -25879,11 +25879,10 @@ INT32S Ctr_Lift_Manual_Pos_Site_5(INT08U nAction, INT08U nContinueFlag)
 // RackSetting 기반 수동 승강 (사이트별 함수를 대체하기 위한 새 함수)
 //   Ctr_Lift_Manual_Pos_Site_5 의 골격(Setup 모드/수동 모드 구분, 속도 선택, 셀 오프셋, 포크 진출 중 승강,
 //   중속 이동, 범위 검사, 모터 명령)을 그대로 복사했고, 다음 부분만 다르다. 기존 사이트별 함수는 수정하지 않았다.
-//   1) 포크 중심 상태의 저속 상승/하강(UP_LOW / DOWN_LOW): "스테이션 위 / 랙 위" 분기와 PosFork1 레벨 번호 대신
-//      RackSetting_StepLevel() 한 번으로 다음/이전에 설 높이를 찾는다.
-//      - 서는 곳 = 막히지 않은 레벨(지금 베이 기준), 스테이션 높이, 수동 시작/끝 위치
-//      - 스테이션 높이는 기존 로직처럼 화물 있음 = 상위치(LevelUpOffset), 없음 = 하위치(LevelDnOffset) 한 곳만
-//      - 레벨이면 그 칸(지금 베이, 목표 레벨)의 셀 오프셋을 더한다 (기존과 동일)
+//   1) 포크 중심 저속 상승/하강: RackSetting_StepLevel(지금 Trav 포함)
+//      - 스테이션 Trav 열: 같은 Trav 의 STATION 높이만 (적층 St → 중간 랙 레벨 스킵)
+//      - 베이 Trav 열: 막히지 않은 LEVEL + 셀 오프셋
+//      - 수동 시작/끝 공통
 //   2) 수동 모드의 start_pos / end_pos : Vexi 수동 시작/끝 위치 (서는 곳에 포함돼 있으므로 범위를 좁히지 않음)
 //   nContinueFlag 는 Site_5 에서도 저속 상승/하강의 랙 분기에서만 쓰였고 현재 호출하는 쪽이 0 만 넘기므로 쓰지 않는다.
 //   사이트마다 다른 부분(하드코드)이 없다. 사용: TEST_PCE_RACKSETTING = 1 (dev_SRM.h) //261209_PCE 추가
@@ -26012,9 +26011,11 @@ INT32S Ctr_Lift_Manual_Pos_RackSetting_REV_PCE(INT08U nAction, INT08U nContinueF
 				(m_St.SRM_Mode.Bit.Force) ? (nVelocity_type = LIFT_VEL_FORCE) : (nVelocity_type = LIFT_VEL_MAN_L);
 
 				// 지금 높이보다 위(아래)에서 가장 가까운 서는 곳 (이미 도착한 높이는 건너뜀)
+				/* 261210_PCE — cur Trav 넘겨 스테이션 열/베이 열 승강 후보 분리 */
 				if (RackSetting_StepLevel(nSide, (nAction == MANUAL_CTR_LIFT_UP_LOW) ? 1 : 0,
 					m_St.Inv_St[INV_HOIST].Current_Pos, 0, nDef_InPos_Offset, nBay_No,
 					m_St.Inv_St[INV_FORK_1].Status1.GoodsFlag_Or_MoveHome,
+					m_St.Inv_St[INV_TRAVEL].Current_Pos, nDef_Trav_InPos_Offset,
 					&nStep_Pos, &nStep_Level, &nStep_Kind))
 				{
 					nPosition = nStep_Pos;

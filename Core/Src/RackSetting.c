@@ -241,6 +241,8 @@ static INT08U Ascending_Sort_Allowing_Duplicates_Function(void)
 		}
 	}
 
+	/* 261210_PCE — 스테이션은 주행·승강 둘 다 오름차순에 넣는다.
+	 * 같은 Trav에 St1@1000 / St3@4000 처럼 높이만 다른 현장도 Alignment_Level 로 수동 승강 스텝. */
 	for(i=0; i<Rack.Station_Count; i++)
 	{
 		s=(Rack.st[i].ForkDepth<0) ? LEFT: RIGHT;
@@ -463,6 +465,11 @@ static INT08U Is_Prohibited(INT08U side, INT16U bay, INT08U level)
 		return 1;
 	return Is_Station_Blocked(side, bay, level);	// Vexi 금지랙에 없으면 스테이션이 차지한 칸인지 추가 검사
 }
+#if TEST_PCE_STATION_SDIM_FORCE		/* 261210_PCE — SdimRange 는 파일 하단에 있어 forward 선언 */
+static INT08U Locate_StByForcedSdim(INT08U side, INT32S cur_bay_pos, INT32S cur_level_pos,
+									INT32S bay_tol, INT32S level_tol);
+#endif
+
 // 현재 위치 판정
 //   베이/레벨 번호는 항상 가장 가까운 번호를 표시하고,
 //   스테이션 값과 일치하면 스테이션 번호(st_no)를 추가로 표시 (일치하지 않으면 0)
@@ -475,7 +482,6 @@ INT08U RackSetting_Locate(INT08U side, INT32S cur_bay_pos, INT32S cur_level_pos,
 {
 	INT16U i;
 	INT32S lift_up, lift_dn;
-	INT32S trav_lo, trav_hi, lift_lo, lift_hi;
 	*st_no = 0;
 	*bay_no = 0;
 	*level_no = 0;
@@ -501,27 +507,8 @@ INT08U RackSetting_Locate(INT08U side, INT32S cur_bay_pos, INT32S cur_level_pos,
 	}
 
 #if TEST_PCE_STATION_SDIM_FORCE		/* 261210_PCE 추가 — FROM~TO 구간 안이면 St 인식 */
-	/* InPosition 점 매칭 실패해도, 디버그와 같은 Sdim 점유 구간 안이면 스테이션으로 본다. */
 	if(*st_no == 0)
-	{
-		for(i = 0; i < Rack.Station_Count; i++)
-		{
-			if(!SdimRange[i].Valid)
-				continue;
-			if(SdimRange[i].Side != side)
-				continue;
-			trav_lo = SdimRange[i].TravStart - bay_tol;
-			trav_hi = SdimRange[i].TravEnd + bay_tol;
-			lift_lo = SdimRange[i].LiftStart - level_tol;
-			lift_hi = SdimRange[i].LiftEnd + level_tol;
-			if((cur_bay_pos >= trav_lo) && (cur_bay_pos <= trav_hi) &&
-			   (cur_level_pos >= lift_lo) && (cur_level_pos <= lift_hi))
-			{
-				*st_no = (INT08U)(i + 1);
-				break;
-			}
-		}
-	}
+		*st_no = Locate_StByForcedSdim(side, cur_bay_pos, cur_level_pos, bay_tol, level_tol);
 #endif
 	return 1;
 }
@@ -600,21 +587,15 @@ INT08U RackSetting_StepBay(INT08U side, INT08U forward, INT32S cur_bay_pos, INT3
 		*target_kind = best_kind;
 	return 1;
 }
-// 수동 승강(레벨 이동): 지금 베이 칸 기준으로 다음/이전에 설 위치를 찾음
-//   서는 곳 : 막히지 않은 레벨, 스테이션 높이, 수동 승강 시작/끝 위치
-//             스테이션 높이가 랙 레벨 높이와 같다는 보장이 없으므로 스테이션도 따로 선다.
-//             (기존 Create_Reference_Position 의 승강 순서에는 스테이션이 없었음 -> 새로 추가된 동작)
-//             스테이션 높이는 한 곳만: 화물 있음 = 상위치, 화물 없음 = 하위치 (기존 수동 승강 로직과 동일)
-//   시작/끝 위치는 Vexi 설정값이고, 두 값이 모두 0이 아닐 때만 넣는다. 범위 알람은 기존 로직이 그대로 판단.
-//   offset  : 레벨 위치에 더하는 값 (상위치 offset 또는 하위치 offset). target_pos 에 이미 더해서 돌려줌
-//             (스테이션은 자기 상위치/하위치 offset 을 쓰고, 시작/끝 위치는 offset 없이 설정값 그대로)
-//   bay_no  : 지금 있는 베이 번호 (금지랙 검사용)
-//   has_goods : 1 = 화물 있음 (GOX 센서 감지, m_St.Inv_St[INV_FORK_1].Status1.GoodsFlag_Or_MoveHome), 0 = 없음
+// 수동 승강: 지금 Trav 열(베이 칸 vs 스테이션 열)에 따라 후보가 달라진다.  //261210_PCE
+//   - 스테이션 열(같은 쪽 St 의 Trav±trav_tol): 그 Trav 를 공유하는 STATION 만 (높이 오름차순).
+//     예) St1@Lift1000 + St3@Lift4000 동일 Trav → 상승 시 중간 랙 레벨 건너뛰고 St3.
+//   - 베이 열: KIND_LEVEL 만 (+ 금지랙 스킵, offset). 다른 Trav 의 스테이션은 넣지 않음.
+//   - 수동 Start/End 는 양쪽 공통.
 // 반환 : 1 = 찾음, 0 = 없음
-//   target_level : 레벨이면 레벨 번호, 스테이션이면 St_No, 시작/끝 위치면 0
-//   target_kind  : KIND_LEVEL / KIND_STATION / KIND_NONE(= 수동 시작/끝 위치)  (필요 없으면 NULL)
 INT08U RackSetting_StepLevel(INT08U side, INT08U forward, INT32S cur_level_pos, INT32S offset, INT32S margin,
 							 INT16U bay_no, INT08U has_goods,
+							 INT32S cur_trav_pos, INT32S trav_tol,
 							 INT32S* target_pos, INT08U* target_level, INT08U* target_kind)
 {
 	INT16U i;
@@ -624,32 +605,57 @@ INT08U RackSetting_StepLevel(INT08U side, INT08U forward, INT32S cur_level_pos, 
 	INT32S best_pos = 0;
 	INT16U best_id = 0;
 	INT08U best_kind = KIND_NONE;
+	INT08U on_station_column = 0;
+	INT08U st_side;
+	INT32S st_lift;
+
+	(void)has_goods;
 
 	if(!Rack.Ready || !RackExt.Ready)
 		return 0;
 	side &= 1;
+	if(trav_tol < 0)
+		trav_tol = -trav_tol;
+
+	for(i = 0; i < Rack.Station_Count; i++)
+	{
+		st_side = (Rack.st[i].ForkDepth < 0) ? LEFT : RIGHT;
+		if(st_side != side)
+			continue;
+		if(Abs_Diff(Rack.st[i].InPosition.TravPos, cur_trav_pos) <= trav_tol)
+		{
+			on_station_column = 1;
+			break;
+		}
+	}
+
 	a = Rack.Alignment_Level[side];
 	n = Rack.Alignment_Level_Point_Count[side];
-	for(i=0; i<n; i++)
+	for(i = 0; i < n; i++)
 	{
-		if(a[i].KIND == KIND_STATION)
+		if(on_station_column)
 		{
-			// 스테이션 높이: 기존 수동 승강(Ctr_Lift_Manual_Pos_Site_N)과 같이
-			//   화물이 있으면 상위치(LiftPos + LevelUpOffset)에만, 화물이 없으면 하위치(LiftPos + LevelDnOffset)에만 선다.
+			/* 스테이션 열: 같은 Trav 의 스테이션 높이만 */
+			if(a[i].KIND != KIND_STATION)
+				continue;
 			if((a[i].ID == 0) || (a[i].ID > Rack.Station_Count))
 				continue;
-			Step_Pick(forward, cur_level_pos, margin,
-					  Rack.st[a[i].ID - 1].InPosition.LiftPos +
-					  (has_goods ? (INT32S)Rack.st[a[i].ID - 1].LevelUpOffset : (INT32S)Rack.st[a[i].ID - 1].LevelDnOffset),
+			if(Abs_Diff(Rack.st[a[i].ID - 1].InPosition.TravPos, cur_trav_pos) > trav_tol)
+				continue;
+			st_lift = Rack.st[a[i].ID - 1].InPosition.LiftPos;
+			Step_Pick(forward, cur_level_pos, margin, st_lift,
 					  a[i].ID, KIND_STATION, &found, &best_pos, &best_id, &best_kind);
-			continue;
 		}
-		if(a[i].KIND != KIND_LEVEL)
-			continue;
-		if(Is_Prohibited(side, bay_no, (INT08U)a[i].ID))
-			continue;		// 막힌 레벨은 건너뜀
-		Step_Pick(forward, cur_level_pos, margin, a[i].POSITION + offset, a[i].ID, KIND_LEVEL,
-				  &found, &best_pos, &best_id, &best_kind);
+		else
+		{
+			/* 베이 열: 랙 레벨만 */
+			if(a[i].KIND != KIND_LEVEL)
+				continue;
+			if(Is_Prohibited(side, bay_no, (INT08U)a[i].ID))
+				continue;
+			Step_Pick(forward, cur_level_pos, margin, a[i].POSITION + offset, a[i].ID, KIND_LEVEL,
+					  &found, &best_pos, &best_id, &best_kind);
+		}
 	}
 	if((Rack.Level_Start != 0) && (Rack.Level_End != 0))
 	{
@@ -756,6 +762,31 @@ static SdimRange_t SdimRange[MAX_STATION_COUNT];	// Sdim + Vexi 스테이션 좌
 static INT08U Sdim_Mode;							// 0 = 편집 안 함, 1~50 = 편집 중인 스테이션 번호
 static INT32U Sdim_Timer;							// 마지막 입력 시각 (자동 종료용)
 static INT08U Sdim_Axis = SDIM_AXIS_NONE;			// 5번 칸으로 받은 축 (미기입 = SDIM_AXIS_NONE)
+
+#if TEST_PCE_STATION_SDIM_FORCE		/* 261210_PCE — Locate 용 (SdimRange 정의 이후) */
+static INT08U Locate_StByForcedSdim(INT08U side, INT32S cur_bay_pos, INT32S cur_level_pos,
+									INT32S bay_tol, INT32S level_tol)
+{
+	INT16U i;
+	INT32S trav_lo, trav_hi, lift_lo, lift_hi;
+
+	for(i = 0; i < Rack.Station_Count; i++)
+	{
+		if(!SdimRange[i].Valid)
+			continue;
+		if(SdimRange[i].Side != side)
+			continue;
+		trav_lo = SdimRange[i].TravStart - bay_tol;
+		trav_hi = SdimRange[i].TravEnd + bay_tol;
+		lift_lo = SdimRange[i].LiftStart - level_tol;
+		lift_hi = SdimRange[i].LiftEnd + level_tol;
+		if((cur_bay_pos >= trav_lo) && (cur_bay_pos <= trav_hi) &&
+		   (cur_level_pos >= lift_lo) && (cur_level_pos <= lift_hi))
+			return (INT08U)(i + 1);
+	}
+	return 0;
+}
+#endif
 
 // (3) 티칭 점 ↔ 스테이션 FROM/TO 연결 뷰 (저장 합치기 아님, Init/Sdim 갱신 때 다시 만듦)
 static RackSetting_StLink_t StLink[MAX_STATION_COUNT];
