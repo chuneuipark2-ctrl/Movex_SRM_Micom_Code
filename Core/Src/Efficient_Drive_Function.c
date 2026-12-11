@@ -153,7 +153,7 @@ INT08U Efficient_Drive_Function(INT08U Effi_Drive_Flag,
 	INT08U nLift_Control_Error;
 	INT08U nRet = EFFI_RET_IDLE;
 
-	INT08U Simultaneous_Arrival_Flag = 0; //목적지가 현재위치보다 하강을 해야하는 경우 중에서 Trav Lead더라도 하강을 동시에 시작해서 캐리지가 빠르게 아래로 내려가게함, 그런 상태를 만들거나 안만드는 플래그
+	INT08U Simultaneous_Arrival_Flag = 1; //목적지가 현재위치보다 하강을 해야하는 경우 중에서 Trav Lead더라도 하강을 동시에 시작해서 캐리지가 빠르게 아래로 내려가게함, 그런 상태를 만들거나 안만드는 플래그
 	                                      //0이면 Trav Lead 더라도 동시도착, 1이면 하강할때는 캐리지 바로 하강
 
     /* Vendor별 제어워드 / 속도지령 - Start 할 때마다 다시 갱신*/
