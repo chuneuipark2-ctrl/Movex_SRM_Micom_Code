@@ -1496,42 +1496,25 @@ static void RackSetting_SyncPosSeqInPosRange(void)
 }
 
 #if TEST_PCE_STATION_SDIM_FORCE		/* 261210_PCE 추가 */
-/* 디버그창 4~7번으로 넣던 St FROM/TO 를 플래그로 강제. 플래시 Sdim 무시. */
+/* 디버그창 4~7번으로 넣던 St 점유 FROM/TO 만 플래그로 강제. 플래시 Sdim 무시.
+ * 점유(Sdim) ≠ 정위치(StationSet.InPosition) ≠ 상·하위치(LevelUp/DnOffset).
+ * VEXI 스테이션 설정(Trav/Lift 티칭, 상·하 Offset, ForkDepth, Type, 개수)은 절대 덮지 않는다. */
 static void RackSetting_ForceTestStationSdim(void)
 {
-	/* index 0 = St1 … */
+	/* index 0 = St1 … — 점유 사각형만 */
 	static const INT32S kTravFrom[3] = { 900, 900, 25100 };
 	static const INT32S kTravTo[3]   = { 1050, 1050, 25200 };
 	static const INT32S kLiftFrom[3] = { 950, 950, 950 };
 	static const INT32S kLiftTo[3]   = { 1000, 1000, 1000 };
 	INT08U i;
-	INT32S lift_span;
+	INT08U n;
 
-	if(m_ExtSEnv1.StationEnv.TotalUseCnt < 3)
-		m_ExtSEnv1.StationEnv.TotalUseCnt = 3;
+	n = m_ExtSEnv1.StationEnv.TotalUseCnt;
+	if(n > 3)
+		n = 3;
 
-	for(i = 0; i < 3; i++)
+	for(i = 0; i < n; i++)
 	{
-		if(m_ExtSEnv1.StationEnv.StationSet[i].Type == STATION_NOT_USE)
-			m_ExtSEnv1.StationEnv.StationSet[i].Type = STATION_IN_OUT_TYPE;
-
-		/* ForkDepth=0 이면 Locate 가 우측만 봄 → 미설정 시 좌측(-) 기본 */
-		if(m_ExtSEnv1.StationEnv.StationSet[i].ForkDepth == 0)
-			m_ExtSEnv1.StationEnv.StationSet[i].ForkDepth = (INT16S)(-1000);
-
-		/* 티칭점 = FROM~TO 중점 (점만 맞출 때). 구간 인식은 Locate 에서 Sdim 도 봄. */
-		m_ExtSEnv1.StationEnv.StationSet[i].InPosition.TravPos =
-			(kTravFrom[i] + kTravTo[i]) / 2;
-		m_ExtSEnv1.StationEnv.StationSet[i].InPosition.LiftPos =
-			(kLiftFrom[i] + kLiftTo[i]) / 2;
-		lift_span = (kLiftTo[i] - kLiftFrom[i]) / 2;
-		if(lift_span < 0)
-			lift_span = -lift_span;
-		if(lift_span > 255)
-			lift_span = 255;
-		m_ExtSEnv1.StationEnv.StationSet[i].LevelUpOffset = (INT08U)lift_span;
-		m_ExtSEnv1.StationEnv.StationSet[i].LevelDnOffset = (INT08S)(-(INT08S)lift_span);
-
 		Sdim[i].TravStart = kTravFrom[i];
 		Sdim[i].TravEnd = kTravTo[i];
 		Sdim[i].LiftStart = kLiftFrom[i];
@@ -1540,7 +1523,7 @@ static void RackSetting_ForceTestStationSdim(void)
 	}
 
 #if RACKSETTING_LOG
-	printf("[RackSetting] TEST_PCE_STATION_SDIM_FORCE=1: St1~3 FROM/TO injected (no debug entry).\r\n");
+	printf("[RackSetting] TEST_PCE_STATION_SDIM_FORCE=1: Sdim occupy only (StationSet untouched).\r\n");
 #endif
 }
 #endif		/* 261210_PCE 추가 TEST_PCE_STATION_SDIM_FORCE */
@@ -1548,25 +1531,14 @@ static void RackSetting_ForceTestStationSdim(void)
 INT08U RackSetting_InitFull(void)
 {
 	INT08U r;
-	INT08U i;
 
 	Sdim_Mode = 0;
 
-#if TEST_PCE_STATION_SDIM_FORCE		/* 261210_PCE 추가 — Init 전에 StationEnv 최소 보장 */
-	RackSetting_ForceTestStationSdim();
-#endif
-
+	/* StationSet(정위치·상하 Offset)은 VEXI 그대로. InitAll 이 그 복사본으로 Alignment 생성. */
 	r = RackSetting_InitAll();
 
-#if TEST_PCE_STATION_SDIM_FORCE		/* 261210_PCE 추가 — 플래시 대신 강제값으로 점유 구간 */
-	/* InitAll 이 Rack.st 를 다시 복사하므로 StationSet 반영 후 Sdim 재주입 */
+#if TEST_PCE_STATION_SDIM_FORCE		/* 261210_PCE 추가 — 점유(Sdim)만 강제, StationSet 불변 */
 	RackSetting_ForceTestStationSdim();
-	if(Rack.Ready)
-	{
-		Rack.Station_Count = m_ExtSEnv1.StationEnv.TotalUseCnt;
-		for(i = 0; (i < 3) && (i < Rack.Station_Count); i++)
-			Rack.st[i] = m_ExtSEnv1.StationEnv.StationSet[i];
-	}
 	Sdim_BuildRange();
 #else
 	Sdim_LoadFlash();
