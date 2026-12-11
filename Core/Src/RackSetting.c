@@ -750,6 +750,8 @@ INT08U RackSetting_StepLevel(INT08U side, INT08U forward, INT32S cur_level_pos, 
 //   - 주행/승강 두 축 모두 저장돼야 점유로 인정한다 (한 축만 저장하면 점유 없음 + 경고 로그).
 //   - 5, 6, 7번 칸은 원래 다른 명령(5번 = 브레이크 등)이 있는 칸이라 "편집 중에만" 이 모듈이 가져간다.
 //   - 10분 동안 입력이 없거나 Setup 모드가 끝나면 자동 종료.
+//   [왼쪽 상태칸] DEBUG_STR_63 = 지금 편집 St 번호(1~50, 아니면 0)
+//                 DEBUG_STR_64 = 그 St 주행+승강 FROM~TO 네 값 저장 완료면 1, 아니면 0 (St 바꾸면 그 St 기준으로 갱신)
 //
 // [판정 기준]
 //   주행 점유 구간 = 저장한 주행 시작 ~ 주행 끝  (작은 값 ~ 큰 값)
@@ -781,6 +783,11 @@ INT08U RackSetting_StepLevel(INT08U side, INT08U forward, INT32S cur_level_pos, 
 #define SDIM_AXIS_NONE			(0xFF)			// 5번 칸 미기입 상태
 #define SDIM_POS_MAX_MM			(300000)		// 위치 입력 허용 최대값 (1 ~ 이 값, 0 은 미기입 취급)
 #define SDIM_TIMEOUT_MS			(600 * 1000)	// 입력 없으면 자동 종료 (10분, 기존 9300 모드와 동일)
+/* Vexi D.Debug Developer 왼쪽 상태칸 (TITLE_TEST.INI 이름만 바꿔도 됨)
+ *   63 = 지금 편집 중인 스테이션 번호 (1~50, 편집 아니면 0)
+ *   64 = 그 스테이션 주행 FROM~TO + 승강 FROM~TO 네 값 저장 완료면 1, 아니면 0 */
+#define SDIM_DBG_ST_NO			(DEBUG_STR_63)
+#define SDIM_DBG_DONE			(DEBUG_STR_64)
 typedef struct __attribute__((__packed__))
 {
 	INT32S TravStart;	// 주행 시작 위치(mm, 입력값 그대로)
@@ -850,6 +857,28 @@ static INT08U Sdim_StartSet;
 static INT08U Sdim_Gate(void)
 {
 	return ((m_St.SRM_Mode.Bit.Setup == 1) && (m_St.SRM_Mode.Bit.Force == 0)) ? 1 : 0;
+}
+
+/* 주행 FROM~TO + 승강 FROM~TO 가 모두 들어가 있으면 1 (점유 인정 조건과 동일) */
+static INT08U Sdim_IsAxisPairDone(const StDim_t* d)
+{
+	if((d->TravStart == 0) && (d->TravEnd == 0))
+		return 0;
+	if((d->LiftStart == 0) && (d->LiftEnd == 0))
+		return 0;
+	return 1;
+}
+
+/* Developer 왼쪽 63/64 갱신: 현재 St 번호 + 그 St 네 값 완료 여부 */
+static void Sdim_UpdateDebugStatus(void)
+{
+	INT08U done = 0;
+
+	if(Sdim_Mode != 0)
+		done = Sdim_IsAxisPairDone(&SdimEdit[Sdim_Mode - 1]);
+
+	Set_TestStatus(SDIM_DBG_ST_NO, (INT32S)Sdim_Mode);
+	Set_TestStatus(SDIM_DBG_DONE, (INT32S)done);
 }
 
 // 칸(베이 또는 레벨)과 스테이션 구간(st_lo ~ st_hi)의 관계
@@ -1565,6 +1594,7 @@ INT08U RackSetting_FuncCtrl(INT08U index, INT32S value)
 			Sdim_Mode = 0;
 			Sdim_Axis = SDIM_AXIS_NONE;
 			Sdim_StartSet = 0;
+			Sdim_UpdateDebugStatus();
 		}
 	}
 
@@ -1594,6 +1624,7 @@ INT08U RackSetting_FuncCtrl(INT08U index, INT32S value)
 			Sdim_StartSet = 0;
 			Sdim_Timer = m_pgmEnv.timer1ms;
 			m_pgmEnv.Enable_Setup_Move_Position = 0;	// 이동 명령으로 동작하지 않게 끔
+			Sdim_UpdateDebugStatus();					// 63=St번호, 64=그 St 완료여부
 #if RACKSETTING_LOG
 			printf("[RackSetting] Station dim edit start. St%d Side=%s\r\n", n,
 				(Rack.st[n - 1].ForkDepth < 0) ? "Left" : "Right");
@@ -1607,6 +1638,7 @@ INT08U RackSetting_FuncCtrl(INT08U index, INT32S value)
 			Sdim_Mode = 0;
 			Sdim_Axis = SDIM_AXIS_NONE;
 			Sdim_StartSet = 0;
+			Sdim_UpdateDebugStatus();
 #if RACKSETTING_LOG
 			printf("[RackSetting] Station dim edit end (idx=4 val=%ld).\r\n", (long)value);
 #endif
@@ -1639,6 +1671,7 @@ INT08U RackSetting_FuncCtrl(INT08U index, INT32S value)
 				printf("[RackSetting] St%d footprint cleared.\r\n", Sdim_Mode);
 #endif
 				Sdim_Save();
+				Sdim_UpdateDebugStatus();
 			}
 			else
 			{
@@ -1713,6 +1746,7 @@ INT08U RackSetting_FuncCtrl(INT08U index, INT32S value)
 		// 한 번 입력이 끝나면(성공/실패 모두) 축과 시작 값은 지움 -> 다음엔 5번, 6번 칸부터 다시
 		Sdim_Axis = SDIM_AXIS_NONE;
 		Sdim_StartSet = 0;
+		Sdim_UpdateDebugStatus();	/* 주행·승강 둘 다 들어가면 64=1 */
 		return 1;
 	}
 

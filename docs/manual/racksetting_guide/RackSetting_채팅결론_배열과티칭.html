@@ -68,6 +68,20 @@
   .toc a { color: var(--bay); text-decoration: none; } .toc a:hover { text-decoration: underline; }
   .toc li { margin: 4px 0; }
   .badge-ok { color: var(--ok); font-weight: 700; }
+  .grid2d { display: inline-grid; grid-template-columns: 56px repeat(6, 64px); gap: 4px; font-size: 0.72rem; align-items: center; }
+  .grid2d .hd { text-align: center; font-weight: 700; color: var(--muted); }
+  .grid2d .rh { text-align: right; padding-right: 6px; font-weight: 700; color: var(--muted); }
+  .grid2d .g { height: 40px; border-radius: 6px; border: 1px solid #b5ad9e; display: flex; align-items: center; justify-content: center; background: #e8f0f4; font-weight: 700; }
+  .grid2d .g.eat { background: #f3d6c8; border-color: var(--st); color: var(--st); }
+  .grid2d .g.ok { background: #dcefe3; border-color: var(--lv); color: var(--ok); }
+  .grid2d .g.air { background: transparent; border-style: dashed; color: var(--muted); font-weight: 500; }
+  .flow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
+  .flow .box { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; font-size: 0.85rem; }
+  .flow .arr { color: var(--muted); font-weight: 700; }
+  .dbg-panel { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; max-width: 420px; }
+  .dbg-panel .pane { background: #2b2b2b; color: #9fef9f; border-radius: 8px; padding: 12px; font-family: Consolas, monospace; }
+  .dbg-panel .pane .t { color: #aaa; font-size: 0.75rem; margin-bottom: 6px; }
+  .dbg-panel .pane .v { font-size: 1.4rem; font-weight: 700; }
 </style>
 </head>
 <body>
@@ -76,18 +90,19 @@
 <h1>RackSetting — 배열·수동·티칭 결론</h1>
 <p class="lead">
   이 채팅에서 맞춘 공통 로직 설명서. 어려운 말 없이, <strong>경우 수</strong>와 <strong>그림</strong> 위주.<br>
-  레벨 그림은 항상 <strong>아래 = 1레벨</strong>, <strong>위 = 끝 레벨</strong>. · 2026-12-10
+  레벨 그림은 항상 <strong>아래 = 1레벨</strong>, <strong>위 = 끝 레벨</strong>. · 2026-12-11
 </p>
 
 <ul class="toc card">
   <li><a href="#sec-cell">0′. 칸 경계 = 티칭점 사이 중점 (중요)</a></li>
-  <li><a href="#sec0">0. 데모 라인 숫자</a></li>
+  <li><a href="#sec0">0. 데모 라인 숫자 (사진 좌·우 Bay)</a></li>
   <li><a href="#sec1">1. 오름차순 배열 뼈대</a></li>
   <li><a href="#sec2">2. 주행 수동 경우 A~E</a></li>
   <li><a href="#sec3">3. 승강 수동 경우 F~J</a></li>
   <li><a href="#sec4">4. 구역 판별</a></li>
-  <li><a href="#sec5">5~10. 화면·티칭·Debug·금지·플래그·한눈에</a></li>
-  <li><a href="#sec-sim">11. St 위치 바꿔가며 시뮬 시나리오 (전부 그림)</a></li>
+  <li><a href="#sec-occupy">4′. St 점유 영역 — 어떻게 먹고 처리되나 (그림)</a></li>
+  <li><a href="#sec5">5~10. 화면·티칭·Debug(63/64)·금지·플래그</a></li>
+  <li><a href="#sec-sim">11. St 위치 바꿔가며 시뮬 시나리오</a></li>
 </ul>
 
 <div class="okbox">
@@ -98,7 +113,8 @@
   ④ <strong>승강 후보</strong>는 지금 <strong>주행 열</strong>마다 다를 수 있다.<br>
   ⑤ <strong>주행 후보</strong>는 지금 <strong>레벨</strong>마다 다를 수 있다.<br>
   ⑥ St와 랙이 영역을 안 겹치면 → 주행·승강을 <strong>같이</strong> 봐서 St 구역 / 랙 구역을 나눈다.<br>
-  ⑦ 칸 경계는 <strong>이웃 티칭점의 한가운데</strong>. 랙이 물리적으로 틀어졌는지는 별개 — 티칭값이 곧 지도.
+  ⑦ 칸 경계는 <strong>이웃 티칭점의 한가운데</strong>. 티칭값이 곧 지도.<br>
+  ⑧ Debug 왼쪽 <strong>63=편집 St번호</strong>, <strong>64=주행+승강 FROM~TO 완료면 1</strong>.
 </div>
 
 <!-- ========== 칸 경계 설명 ========== -->
@@ -360,6 +376,89 @@
   </tr>
 </table>
 
+<!-- ========== 점유 영역 ========== -->
+<h2 id="sec-occupy">4′. St 점유 영역 — 어떻게 먹고 처리되나</h2>
+<p>핵심: Debug에 넣는 FROM~TO는 <strong>사각형(몸통)</strong>이고, 랙을 막는 단위는 <strong>베이×레벨 한 칸</strong>이다. 칸 경계는 티칭 중점.</p>
+
+<div class="card">
+  <div class="rail-title">① 입력 흐름 (숫자 → 저장 → 점유)</div>
+  <div class="flow">
+    <div class="box">VEXI St <strong>점</strong><br>Trav/Lift/Depth</div>
+    <span class="arr">→</span>
+    <div class="box">Debug <strong>몸통</strong><br>Trav FROM~TO<br>Lift FROM~TO</div>
+    <span class="arr">→</span>
+    <div class="box">플래시 저장<br><code>SDm3</code></div>
+    <span class="arr">→</span>
+    <div class="box"><code>Sdim_BuildRange</code><br>Valid=1 (두 축 다 있을 때만)</div>
+    <span class="arr">→</span>
+    <div class="box">칸마다 겹침?<br><code>Cell_Relation</code></div>
+    <span class="arr">→</span>
+    <div class="box">먹힌 칸 =<br>금지처럼 스킵</div>
+  </div>
+  <p class="crane">한 축만 넣으면 Valid 안 됨 → Bay를 안 먹음. 주행·승강 <strong>둘 다</strong> 필수.</p>
+</div>
+
+<div class="card">
+  <div class="rail-title">② 2D로 보면 (가로=Bay, 세로=Level · 아래=Lv1)</div>
+  <p>예: Trav FROM~TO가 Bay3~4 칸과 겹치고, Lift FROM~TO가 Lv1 칸과만 겹치면 → <strong>B3×Lv1, B4×Lv1만</strong> 먹힘. 위 레벨 Bay3·4는 그대로.</p>
+  <div style="overflow-x:auto;margin:12px 0">
+    <div class="grid2d">
+      <div class="hd"></div>
+      <div class="hd">B1</div><div class="hd">B2</div><div class="hd">B3</div><div class="hd">B4</div><div class="hd">B5</div><div class="hd">B6</div>
+      <div class="rh">Lv3 ↑</div>
+      <div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div>
+      <div class="rh">Lv2</div>
+      <div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div>
+      <div class="rh">Lv1 ↓</div>
+      <div class="g ok">랙</div><div class="g ok">랙</div><div class="g eat">St<br>먹힘</div><div class="g eat">St<br>먹힘</div><div class="g ok">랙</div><div class="g ok">랙</div>
+    </div>
+  </div>
+  <div class="arrow-row">주황 = 점유(수동 StepBay가 그 레벨에서 스킵) · 초록 = 정상 랙 칸</div>
+</div>
+
+<div class="cols">
+  <div class="card">
+    <div class="rail-title">③ 비간섭 (데모 St1)</div>
+    <p>St 몸통이 Bay1 칸보다 <strong>앞 공중</strong> → 어떤 Bay×Lv도 안 겹침 → 점유 0칸.</p>
+    <div class="rail">
+      <div class="cell-bar" style="min-width:360px">
+        <div class="cell eaten"><span class="teach">St 몸통</span><span>900~1050</span></div>
+        <div class="cell"><span class="teach">Bay1</span><span>칸 ~3515부터</span></div>
+        <div class="cell"><span class="teach">Bay2…</span></div>
+      </div>
+      <div class="arrow-row">겹침 없음 → Debug 안 넣어도 Bay 안 막힘</div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="rail-title">④ 침범 (랙 안 St)</div>
+    <p>몸통이 칸 중점 경계를 가로지르면 그 칸만 먹음.</p>
+    <div class="rail">
+      <div class="cell-bar" style="min-width:360px">
+        <div class="cell"><span class="teach">B2</span></div>
+        <div class="cell eaten"><span class="teach">B3 먹힘</span><span class="bnd"></span></div>
+        <div class="cell eaten"><span class="teach">B4 먹힘</span></div>
+        <div class="cell"><span class="teach">B5</span></div>
+      </div>
+      <div class="arrow-row">딱 경계에만 닿으면(관계=2) 침범 아님 · 경고 로그만</div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="rail-title">⑤ 점유된 뒤 어디에 쓰이나</div>
+  <table class="simple">
+    <tr><th>쓰는 곳</th><th>동작</th></tr>
+    <tr><td>수동 주행 <code>StepBay</code></td><td>지금 <strong>레벨</strong>에서 먹힌 Bay만 스킵 · St 티칭점은 후보로 남음</td></tr>
+    <tr><td>수동 승강 <code>StepLevel</code></td><td>지금 <strong>Trav 열</strong>에서 먹힌 Level 스킵 · 같은 Trav St는 후보</td></tr>
+    <tr><td>금지 검사</td><td>점유 칸 = 금지칸처럼 (스테이션 셀 판정)</td></tr>
+    <tr><td>Locate / 표시</td><td>점유와 별개. St 인식은 InPos±tol (또는 FORCE면 FROM~TO 안)</td></tr>
+  </table>
+</div>
+
+<div class="note">
+  <strong>금지랙 vs 점유</strong> — 금지는 VEXI가 “이 칸 쓰지 마”. 점유는 St 몸통이 덮은 칸. 둘 다 <code>Is_Prohibited</code>에서 막히지만, St 흉내를 금지만으로 내지 말 것.
+</div>
+
 <!-- ========== 화면~한눈에 ========== -->
 <h2 id="sec5">5. 화면에 뭐가 보이나</h2>
 <table class="simple">
@@ -398,6 +497,32 @@
     <li>승강: <span class="kbd">5</span>=1 → 같이 반복</li>
     <li>끝: <span class="kbd">4</span>에 0 또는 9300 → [제어]</li>
   </ol>
+</div>
+
+<div class="card">
+  <div class="rail-title">왼쪽 상태칸 (MCU → VEXI) · 2026-12-11</div>
+  <p>한글 “미입력”은 칸에 못 쓰고, <strong>숫자</strong>로 본다. (<code>Set_TestStatus</code>)</p>
+  <div class="dbg-panel">
+    <div class="pane">
+      <div class="t">DEBUG_STR_63 · Sdim St</div>
+      <div class="v">1 ~ 50</div>
+      <div class="t" style="margin-top:8px">지금 편집 중인 스테이션 번호<br>편집 종료·타임아웃 → 0</div>
+    </div>
+    <div class="pane">
+      <div class="t">DEBUG_STR_64 · Sdim Done</div>
+      <div class="v">0 또는 1</div>
+      <div class="t" style="margin-top:8px">그 St의 주행 FROM~TO + 승강 FROM~TO<br>네 값 저장 완료 → 1 / 미완 → 0</div>
+    </div>
+  </div>
+  <table class="simple" style="margin-top:12px">
+    <tr><th>조작</th><th>63</th><th>64</th></tr>
+    <tr><td><code>1001</code> 편집 시작</td><td>1</td><td>0 (또는 이미 저장돼 있으면 1)</td></tr>
+    <tr><td>Trav만 저장</td><td>1</td><td>0</td></tr>
+    <tr><td>Trav+Lift 둘 다 저장</td><td>1</td><td><strong>1</strong></td></tr>
+    <tr><td><code>1002</code>로 전환</td><td>2</td><td>St2 기준으로 다시 0/1</td></tr>
+    <tr><td>5번=2 점유삭제</td><td>(유지)</td><td>0</td></tr>
+  </table>
+  <p class="crane"><code>TITLE_TEST.INI</code>에서 63·64 이름을 “Sdim St” / “Sdim Done”으로 바꿔 두면 보기 쉬움.</p>
 </div>
 
 <h2>8. 금지랙은 언제?</h2>
@@ -742,9 +867,9 @@
 
 <footer>
   파일: <code>docs/manual/racksetting_guide/RackSetting_채팅결론_배열과티칭.html</code><br>
-  브라우저로 열기 · 인쇄 → PDF 가능.<br>
-  레벨 그림 약속: <strong>아래 = 1레벨</strong>, <strong>위 = 끝 레벨</strong>.<br>
-  칸 경계 약속: <strong>이웃 티칭점의 중점</strong> (<code>Cell_Relation</code>). 랙 틀어짐 보정용이 아님.
+  브라우저로 열기 · 인쇄 → PDF 가능. · 갱신 2026-12-11<br>
+  레벨 그림: <strong>아래 = 1레벨</strong>, <strong>위 = 끝 레벨</strong>.<br>
+  칸 경계: <strong>이웃 티칭점의 중점</strong>. · Debug 왼쪽 <strong>63=St번호 · 64=점유완료 0/1</strong>.
 </footer>
 
 </div>
