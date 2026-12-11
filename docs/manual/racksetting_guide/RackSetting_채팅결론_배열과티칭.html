@@ -82,6 +82,21 @@
   .dbg-panel .pane { background: #2b2b2b; color: #9fef9f; border-radius: 8px; padding: 12px; font-family: Consolas, monospace; }
   .dbg-panel .pane .t { color: #aaa; font-size: 0.75rem; margin-bottom: 6px; }
   .dbg-panel .pane .v { font-size: 1.4rem; font-weight: 700; }
+  .map { position: relative; background: #f0ebe3; border: 1px solid var(--line); border-radius: 10px; padding: 16px 12px 28px; overflow-x: auto; margin: 12px 0; }
+  .map .axis-x { position: relative; height: 120px; min-width: 640px; border-bottom: 3px solid #8a8070; margin: 0 20px 8px; }
+  .map .tick { position: absolute; bottom: 0; transform: translateX(-50%); text-align: center; }
+  .map .tick .line { width: 2px; height: 14px; background: #8a8070; margin: 0 auto 4px; }
+  .map .tick .nm { font-size: 0.72rem; font-weight: 700; color: var(--bay); }
+  .map .tick .mm { font-size: 0.65rem; color: var(--muted); }
+  .map .cell-band { position: absolute; bottom: 28px; height: 36px; border: 1px dashed #2f6f8f; background: rgba(47,111,143,0.12); box-sizing: border-box; font-size: 0.68rem; color: var(--bay); display: flex; align-items: center; justify-content: center; }
+  .map .occ-rect { position: absolute; border: 3px solid var(--st); background: rgba(196,92,38,0.28); box-sizing: border-box; border-radius: 4px; z-index: 2; }
+  .map .occ-rect .cap { position: absolute; top: -22px; left: 0; right: 0; text-align: center; font-size: 0.72rem; font-weight: 700; color: var(--st); }
+  .map .teach-pt { position: absolute; width: 14px; height: 14px; border-radius: 50%; background: var(--st); border: 2px solid #fff; box-shadow: 0 0 0 2px var(--st); z-index: 3; transform: translate(-50%, 50%); bottom: 28px; }
+  .map .teach-pt .lbl { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 0.68rem; font-weight: 700; color: var(--st); }
+  .map .leg { font-size: 0.82rem; color: var(--muted); margin-top: 8px; }
+  .map .leg span { display: inline-block; margin-right: 14px; }
+  .map .swatch { display: inline-block; width: 14px; height: 14px; vertical-align: middle; margin-right: 4px; border-radius: 2px; }
+  .callout { border-left: 4px solid var(--bay); padding: 8px 12px; margin: 12px 0; background: #f3f0ea; }
 </style>
 </head>
 <body>
@@ -89,8 +104,9 @@
 
 <h1>RackSetting — 배열·수동·티칭</h1>
 <p class="lead">
-  공통 로직 요약. <strong>경우 수</strong>와 <strong>그림</strong> 위주.<br>
-  레벨 그림: <strong>아래 = 1레벨</strong>, <strong>위 = 끝 레벨</strong>. · 2026-12-11
+  이 문서는 RackSetting 공용 로직을 현장·개발자가 <strong>그림으로 한눈에</strong> 이해하도록 정리한 설명서입니다.
+  티칭점과 점유 영역의 차이, 수동 주행·승강에서 칸이 어떻게 스킵되는지, 그리고 대표적인 시나리오를 다룹니다.
+  레벨 그림은 항상 <strong>아래 = 1레벨</strong>, <strong>위 = 끝 레벨</strong>입니다. · 2026-12-11
 </p>
 
 <ul class="toc card">
@@ -102,7 +118,7 @@
   <li><a href="#sec4">4. 구역 판별</a></li>
   <li><a href="#sec-occupy">4′. St 점유 영역</a></li>
   <li><a href="#sec5">5~10. 화면·티칭·Debug·금지</a></li>
-  <li><a href="#sec-sim">11. St 배치 시나리오</a></li>
+  <li><a href="#sec-sim">11. 시나리오</a></li>
 </ul>
 
 <div class="okbox">
@@ -118,21 +134,105 @@
 </div>
 
 <!-- ========== 칸 경계 설명 ========== -->
-<h2 id="sec-cell">0′. 칸 경계 = 티칭점 사이 중점</h2>
-<div class="okbox">
-  칸 경계는 <strong>이웃한 두 베이(또는 레벨) 티칭 위치의 한가운데</strong>입니다 (<code>Cell_Relation</code>).<br>
-  칸은 공백·겹침 없이 이어집니다. 지도는 VEXI에 저장한 티칭값이 기준입니다.
-</div>
+<h2 id="sec-cell">0′. 칸 경계 — 티칭점은 점, 칸은 FROM~TO</h2>
+<p>
+  VEXI에 넣는 Bay·Level 값은 <strong>티칭점 하나</strong>입니다. 점유·금지·수동 스킵이 보는 것은 그 점 주위를 둘러싼 <strong>칸(구간)</strong>입니다.
+  칸의 시작(FROM)·끝(TO)은 <code>Cell_Relation</code>이 이웃 티칭으로 계산합니다. 칸은 서로 맞닿아 이어지고, 공백도 겹침도 없습니다.
+</p>
+
 <div class="card">
-  <div class="rail-title">예: Bay 티칭 1000 / 2100 / 3100</div>
-  <div class="rail">
-    <div class="cell-bar">
-      <div class="cell"><span class="teach">Bay1 티칭 1000</span><span>칸 ≈ …~1550</span><span class="bnd" title="중점 1550"></span></div>
-      <div class="cell"><span class="teach">Bay2 티칭 2100</span><span>칸 ≈ 1550~2600</span><span class="bnd" title="중점 2600"></span></div>
-      <div class="cell"><span class="teach">Bay3 티칭 3100</span><span>칸 ≈ 2600~…</span></div>
+  <div class="rail-title">① 계산식 (코드와 동일 · mm)</div>
+  <p>이웃 Bay(또는 Level) 티칭을 <code>P[i]</code>라고 할 때, i번째 칸의 FROM·TO는 아래와 같습니다.</p>
+  <table class="simple">
+    <tr><th>위치</th><th>칸 FROM</th><th>칸 TO</th></tr>
+    <tr>
+      <td>맨 앞 (i = 0, Bay1 / Lv1)</td>
+      <td><code>(3×P[0] − P[1]) / 2</code><br>= P[0] − (P[1]−P[0])/2</td>
+      <td><code>(P[0] + P[1]) / 2</code></td>
+    </tr>
+    <tr>
+      <td>가운데 (0 &lt; i &lt; 끝)</td>
+      <td><code>(P[i−1] + P[i]) / 2</code></td>
+      <td><code>(P[i] + P[i+1]) / 2</code></td>
+    </tr>
+    <tr>
+      <td>맨 끝 (마지막 Bay / 끝 Level)</td>
+      <td><code>(P[끝−1] + P[끝]) / 2</code></td>
+      <td><code>(3×P[끝] − P[끝−1]) / 2</code><br>= P[끝] + (P[끝]−P[끝−1])/2</td>
+    </tr>
+  </table>
+  <p>
+    코드는 소수 .5를 피하려고 값을 2배로 놓고 비교합니다.
+    문서에서는 읽기 쉽게 mm로 나눈 결과를 적습니다.
+    점유 사각형(St Trav/Lift FROM~TO)이 이 칸 구간과 겹치면 그 베이×레벨만 점유입니다.
+    경계에 딱 닿기만 하면 침범이 아닙니다.
+  </p>
+</div>
+
+<div class="card">
+  <div class="rail-title">② 숫자 예 — Bay 티칭점 1000 / 2100 / 3100</div>
+  <p>아래 ● 는 티칭점입니다. 네모는 칸(FROM~TO)입니다. “≈ …” 로 숨기지 않고 식과 결과를 모두 적습니다.</p>
+  <table class="simple">
+    <tr><th>칸</th><th>티칭점 P</th><th>FROM 식</th><th>FROM</th><th>TO 식</th><th>TO</th></tr>
+    <tr>
+      <td>Bay1 (맨 앞)</td>
+      <td>● 1000</td>
+      <td>(3×1000 − 2100) / 2</td>
+      <td><strong>450</strong></td>
+      <td>(1000 + 2100) / 2</td>
+      <td><strong>1550</strong></td>
+    </tr>
+    <tr>
+      <td>Bay2 (가운데)</td>
+      <td>● 2100</td>
+      <td>(1000 + 2100) / 2</td>
+      <td><strong>1550</strong></td>
+      <td>(2100 + 3100) / 2</td>
+      <td><strong>2600</strong></td>
+    </tr>
+    <tr>
+      <td>Bay3 (맨 끝)</td>
+      <td>● 3100</td>
+      <td>(2100 + 3100) / 2</td>
+      <td><strong>2600</strong></td>
+      <td>(3×3100 − 2100) / 2</td>
+      <td><strong>3600</strong></td>
+    </tr>
+  </table>
+  <div class="map" style="margin-top:12px">
+    <div class="axis-x" style="min-width:720px;height:130px">
+      <div class="cell-band" style="left:6%; width:28%">Bay1 칸<br>FROM 450 ~ TO 1550</div>
+      <div class="cell-band" style="left:34%; width:28%">Bay2 칸<br>FROM 1550 ~ TO 2600</div>
+      <div class="cell-band" style="left:62%; width:28%">Bay3 칸<br>FROM 2600 ~ TO 3600</div>
+      <div class="teach-pt" style="left:20%"><div class="lbl">● Bay1 티칭 1000</div></div>
+      <div class="teach-pt" style="left:48%"><div class="lbl">● Bay2 티칭 2100</div></div>
+      <div class="teach-pt" style="left:76%"><div class="lbl">● Bay3 티칭 3100</div></div>
+      <div class="tick" style="left:6%"><div class="line"></div><div class="nm">450</div><div class="mm">Bay1 FROM</div></div>
+      <div class="tick" style="left:34%"><div class="line"></div><div class="nm">1550</div><div class="mm">경계</div></div>
+      <div class="tick" style="left:62%"><div class="line"></div><div class="nm">2600</div><div class="mm">경계</div></div>
+      <div class="tick" style="left:90%"><div class="line"></div><div class="nm">3600</div><div class="mm">Bay3 TO</div></div>
     </div>
-    <div class="arrow-row">보라색 세로선 = 중점 경계 · St FROM~TO가 겹치면 그 베이×레벨만 점유</div>
+    <div class="leg">
+      <span><span class="swatch" style="background:rgba(47,111,143,0.2);border:1px dashed #2f6f8f"></span>칸 FROM~TO</span>
+      <span><span class="swatch" style="background:#c45c26;border-radius:50%"></span>티칭점 (점 하나)</span>
+    </div>
   </div>
+  <div class="callout">
+    Bay1 티칭이 1000이라고 해서 칸이 1000에서 시작하는 것이 아닙니다.
+    맨 앞 칸의 FROM은 <code>(3×1000−2100)/2 = 450</code> 이고, TO는 이웃과의 중점 1550입니다.
+    맨 끝 Bay3의 TO도 티칭 3100이 아니라 <code>(3×3100−2100)/2 = 3600</code> 까지입니다.
+  </div>
+</div>
+
+<div class="card">
+  <div class="rail-title">③ 레벨(승강)도 같은 식입니다</div>
+  <p>예: Level 티칭 ●1000 / ●3000 / ●5000 이면</p>
+  <table class="simple">
+    <tr><th>칸</th><th>티칭점</th><th>FROM</th><th>TO</th></tr>
+    <tr><td>Lv1 (맨 아래)</td><td>● 1000</td><td>(3×1000−3000)/2 = <strong>0</strong></td><td>(1000+3000)/2 = <strong>2000</strong></td></tr>
+    <tr><td>Lv2</td><td>● 3000</td><td>(1000+3000)/2 = <strong>2000</strong></td><td>(3000+5000)/2 = <strong>4000</strong></td></tr>
+    <tr><td>Lv3 (맨 위)</td><td>● 5000</td><td>(3000+5000)/2 = <strong>4000</strong></td><td>(3×5000−3000)/2 = <strong>6000</strong></td></tr>
+  </table>
 </div>
 
 <!-- ========== 데모 지도 ========== -->
@@ -209,131 +309,323 @@
 
 <!-- ========== 경우 수: 주행 ========== -->
 <h2 id="sec2">2. 주행 수동 — 경우 수 (지금 레벨마다 다를 수 있음)</h2>
-<p>막는 단위는 <strong>베이 × 레벨 칸</strong>(경계=티칭 중점). 같은 뼈대라도 레벨이 바뀌면 후보가 달라진다.</p>
+<p>
+  막는 단위는 <strong>베이 × 레벨 칸</strong>입니다. 칸 경계는 0′절의 FROM~TO 식과 같습니다.
+  같은 오름차순 뼈대라도, <strong>지금 서 있는 레벨</strong>이 바뀌면 스킵되는 Bay가 달라집니다.
+  경우를 나눈 뒤에는 그 레벨에서 <strong>저속 전진</strong>할 때 후보 순서를 생략 없이 적습니다.
+  St 티칭점은 점유와 무관하게 배열에 남을 수 있으므로, “점유된 Bay”와 “티칭점으로 서는 St”를 구분해서 씁니다.
+</p>
 
-<div class="cols">
-  <div class="card">
-    <div class="case-id">경우 A · 1레벨에서 주행</div>
-    <p>St·금지가 1레벨 칸을 안 먹으면:</p>
-    <div class="rail">
-      <div class="rail-track" style="min-width:420px">
-        <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B1</div></div>
-        <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B2</div></div>
-        <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B3</div></div>
-        <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B4</div></div>
-        <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B5</div></div>
-        <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B6</div></div>
-      </div>
-      <div class="arrow-row">B1 → B2 → B3 → B4 → B5 → B6</div>
-    </div>
-  </div>
-  <div class="card">
-    <div class="case-id">경우 B · 2레벨에서 주행</div>
-    <p>2레벨에서 St1이 B4·B5를 먹고, St 티칭점이 그 사이면:</p>
-    <div class="rail">
-      <div class="rail-track" style="min-width:420px">
-        <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B1</div></div>
-        <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B2</div></div>
-        <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B3</div></div>
-        <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St1</span></div></div>
-        <div class="node pro"><div class="dot" style="background:var(--pro)"></div><div class="lbl">B4·5<br>스킵</div></div>
-        <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B6</div></div>
-      </div>
-      <div class="arrow-row">B1 → B2 → B3 → St1 → B6</div>
-    </div>
-  </div>
-</div>
-
+<!-- 경우 A -->
 <div class="card">
-  <div class="case-id">경우 C · St가 Bay1~2를 통째로 먹음 (그 레벨에서)</div>
+  <div class="case-id">경우 A · 1레벨에서 주행 (점유·금지 없음)</div>
+  <p>
+    지금 레벨이 1이고, St·금지가 1레벨의 어떤 Bay 칸도 먹지 않은 경우입니다.
+    저속 전진 때는 Bay를 순서대로 모두 섭니다. St가 랙 앞·뒤에 있으면 그 티칭점도 앞뒤에 붙습니다.
+  </p>
+  <div class="rail-title">이 레벨의 후보 (일부 Bay만 표시)</div>
   <div class="rail">
-    <div class="rail-track" style="min-width:360px">
-      <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St1</span></div></div>
-      <div class="node pro"><div class="dot" style="background:var(--pro)"></div><div class="lbl">B1·2 스킵</div></div>
+    <div class="rail-track" style="min-width:520px">
+      <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B1</div></div>
+      <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B2</div></div>
       <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B3</div></div>
+      <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B4</div></div>
+      <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B5</div></div>
+      <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B6</div></div>
     </div>
-    <div class="arrow-row">St1 티칭점 → (B1·B2 스킵) → B3</div>
+  </div>
+  <div class="rail-title">저속 전진 순서 (생략 없이)</div>
+  <div class="arrow-row" style="font-size:1rem;color:var(--ink);font-weight:700;margin:8px 0 4px">
+    B1 → B2 → B3 → B4 → B5 → B6 → … → B16
+  </div>
+  <p>저속 후진은 반대입니다. B16 → … → B6 → B5 → B4 → B3 → B2 → B1.</p>
+</div>
+
+<!-- 경우 B -->
+<div class="card">
+  <div class="case-id">경우 B · 2레벨에서 주행 · St1이 B4·B5만 점유</div>
+  <p>
+    지금 레벨이 2입니다. St1 점유 사각형이 2레벨의 Bay4·Bay5 칸과만 겹치고, St1 티칭점은 그 사이 mm에 있습니다.
+    1레벨에서는 B4·B5가 점유되지 않았을 수 있으므로, 경우 A와 후보가 다릅니다.
+  </p>
+  <div style="overflow-x:auto;margin:8px 0 12px">
+    <div class="grid2d" style="grid-template-columns: 56px repeat(6, 56px)">
+      <div class="hd"></div>
+      <div class="hd">B1</div><div class="hd">B2</div><div class="hd">B3</div><div class="hd">B4</div><div class="hd">B5</div><div class="hd">B6</div>
+      <div class="rh">Lv2 ↑</div>
+      <div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g eat">점유</div><div class="g eat">점유</div><div class="g ok">랙</div>
+      <div class="rh">Lv1 ↓</div>
+      <div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div>
+    </div>
+  </div>
+  <div class="cols">
+    <div>
+      <div class="rail-title">Lv2 후보</div>
+      <div class="rail">
+        <div class="rail-track" style="min-width:480px">
+          <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B1</div></div>
+          <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B2</div></div>
+          <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B3</div></div>
+          <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St1</span><br>티칭점</div></div>
+          <div class="node pro"><div class="dot" style="background:var(--pro)"></div><div class="lbl">B4<br>점유</div></div>
+          <div class="node pro"><div class="dot" style="background:var(--pro)"></div><div class="lbl">B5<br>점유</div></div>
+          <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B6</div></div>
+        </div>
+      </div>
+      <div class="rail-title">저속 전진 순서 (생략 없이)</div>
+      <div class="arrow-row" style="font-size:1rem;color:var(--ink);font-weight:700;margin:8px 0">
+        B1 → B2 → B3 → St1(티칭) → (B4 건너뜀) → (B5 건너뜀) → B6 → …
+      </div>
+    </div>
+    <div>
+      <div class="rail-title">같은 St여도 Lv1이면 (참고)</div>
+      <p>
+        Lv1의 B4·B5는 점유되지 않았으므로 정상 후보입니다.
+        그래도 St1 티칭점은 배열에 남습니다.
+      </p>
+      <div class="arrow-row" style="font-size:0.95rem;color:var(--ink);font-weight:700;margin:8px 0">
+        B1 → B2 → B3 → B4 → St1(티칭) → B5 → B6 → …
+      </div>
+      <div class="callout">
+        Lv2 줄에 St1이 보인다고 해서 Lv2 전체가 점유된 것이 아닙니다.
+        점유는 B4·B5 칸이고, St1은 티칭점입니다.
+      </div>
+    </div>
   </div>
 </div>
 
+<!-- 경우 C -->
 <div class="card">
-  <div class="case-id">경우 D · 좌 / 우</div>
-  <p>Depth − = 왼쪽 줄, Depth + = 오른쪽 줄. 데모 St1(좌)·St2(우)는 같은 1000/1000이어도 줄이 갈라진다.</p>
+  <div class="case-id">경우 C · 그 레벨에서 St가 Bay1·Bay2를 통째로 점유</div>
+  <p>
+    지금 레벨에서 점유 사각형이 Bay1 칸·Bay2 칸과 겹칩니다.
+    Bay1·Bay2는 목표로 고르지 않고, St1 티칭점에는 설 수 있습니다.
+    Bay3부터는 정상입니다.
+  </p>
+  <div class="rail">
+    <div class="rail-track" style="min-width:420px">
+      <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St1</span><br>티칭점</div></div>
+      <div class="node pro"><div class="dot" style="background:var(--pro)"></div><div class="lbl">B1<br>점유</div></div>
+      <div class="node pro"><div class="dot" style="background:var(--pro)"></div><div class="lbl">B2<br>점유</div></div>
+      <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B3</div></div>
+      <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B4…</div></div>
+    </div>
+  </div>
+  <div class="rail-title">저속 전진 순서 (생략 없이)</div>
+  <div class="arrow-row" style="font-size:1rem;color:var(--ink);font-weight:700;margin:8px 0">
+    St1(티칭) → (B1 건너뜀) → (B2 건너뜀) → B3 → B4 → …
+  </div>
+  <p>맨 앞 Bay가 점유된 경우이므로, 0′절의 Bay1 FROM~TO(바깥 연장 포함)와 점유 사각형이 겹쳤는지 함께 보면 됩니다.</p>
 </div>
 
+<!-- 경우 D -->
+<div class="card">
+  <div class="case-id">경우 D · 좌 줄 / 우 줄</div>
+  <p>
+    ForkDepth가 음수이면 왼쪽 줄(<code>CellConfig_Left</code>), 양수이면 오른쪽 줄(<code>CellConfig_Right</code>)입니다.
+    데모에서 St1(좌)과 St2(우)는 Trav/Lift가 둘 다 1000이어도 줄이 갈라지므로, 수동 후보·점유 판정도 줄마다 따로입니다.
+  </p>
+  <div class="cols">
+    <div class="rail">
+      <div class="rail-title">왼쪽 줄 저속 전진 예</div>
+      <div class="arrow-row" style="font-size:0.95rem;color:var(--ink);font-weight:700">
+        St1(좌) → B1(좌) → B2(좌) → … → B16(좌) → St3(좌)
+      </div>
+    </div>
+    <div class="rail">
+      <div class="rail-title">오른쪽 줄 저속 전진 예</div>
+      <div class="arrow-row" style="font-size:0.95rem;color:var(--ink);font-weight:700">
+        St2(우) → B1(우) → B2(우) → … → B16(우)
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 경우 E -->
 <div class="card">
   <div class="case-id">경우 E · 금지랙만 (St 점유 없음)</div>
-  <p>VEXI 금지로 “이 행·베이·레벨 칸 쓰지 마” → 그 <strong>레벨에서 주행</strong>할 때 해당 베이만 스킵. 다른 레벨 주행에는 안 옮길 수 있음(칸 단위).</p>
+  <p>
+    VEXI에서 “이 행·베이·레벨 칸은 쓰지 말라”고 금지만 건 경우입니다.
+    점유 사각형은 없어도, 그 <strong>레벨에서 주행</strong>할 때 해당 Bay만 건너뜁니다.
+    다른 레벨로 올라가면 같은 Bay가 다시 후보가 될 수 있습니다. 금지도 칸 단위이기 때문입니다.
+  </p>
+  <div class="rail-title">예: Bay7 × Lv2만 금지</div>
+  <div class="cols">
+    <div>
+      <p><strong>Lv1 저속 전진</strong></p>
+      <div class="arrow-row" style="font-size:1rem;color:var(--ink);font-weight:700;margin:8px 0">
+        … → B6 → B7 → B8 → …
+      </div>
+      <p>B7은 1레벨에서 금지되지 않았으므로 섭니다.</p>
+    </div>
+    <div>
+      <p><strong>Lv2 저속 전진</strong></p>
+      <div class="arrow-row" style="font-size:1rem;color:var(--ink);font-weight:700;margin:8px 0">
+        … → B6 → (B7 건너뜀) → B8 → …
+      </div>
+      <p>B7만 건너뛰고, B6·B8은 그대로입니다.</p>
+    </div>
+  </div>
+</div>
+
+<div class="note">
+  <strong>주행과 승강의 대칭</strong><br>
+  주행은 “지금 레벨”을 고정하고 Bay 줄을 고릅니다. 승강은 “지금 Trav 열”을 고정하고 Level 줄을 고릅니다.
+  둘 다 막는 단위는 베이×레벨 칸이고, St 티칭점은 스킵 대상이 아니라 서는 점입니다.
 </div>
 
 <!-- ========== 경우 수: 승강 ========== -->
 <h2 id="sec3">3. 승강 수동 — 경우 수 (지금 주행 열마다 다를 수 있음)</h2>
-<p>그림은 모두 <strong>아래=1레벨, 위=끝</strong>.</p>
+<p>
+  그림은 모두 <strong>아래 = 1레벨, 위 = 끝 레벨</strong>입니다.
+  경우를 나눈 뒤에는, 그 열에서 <strong>저속 상승</strong>할 때 후보가 어떤 순서로 잡히는지까지 적습니다.
+  “막힌 칸만 스킵”처럼 줄이지 않고, 서는 점과 건너뛰는 점을 순서대로 씁니다.
+</p>
 
-<div class="cols3">
-  <div class="shaft">
-    <h4><span class="case-id">경우 F</span><br>순수 랙 열 (Bay2 등)<br><small style="font-weight:500;color:var(--muted)">St가 이 주행을 안 먹음</small></h4>
-    <div class="label-up">↑ 위 · 끝</div>
-    <div class="shaft-stack">
-      <div class="slot lv">레벨 5 · 끝</div>
-      <div class="slot lv">레벨 4</div>
-      <div class="slot lv">레벨 3</div>
-      <div class="slot lv">레벨 2</div>
-      <div class="slot lv">레벨 1</div>
+<!-- 경우 F -->
+<div class="card">
+  <div class="case-id">경우 F · 순수 랙 열 (예: Bay2 Trav)</div>
+  <p>
+    이 Trav에는 스테이션 점유가 없습니다. 그래서 승강 후보는 랙 레벨만입니다.
+    금지·점유 칸이 없다고 가정하면, 저속 상승 때 모든 레벨에 순서대로 섭니다.
+  </p>
+  <div class="cols">
+    <div class="shaft">
+      <h4>이 열의 후보 (아래→위)</h4>
+      <div class="label-up">↑ 위 · 끝</div>
+      <div class="shaft-stack">
+        <div class="slot lv">5레벨 · 끝</div>
+        <div class="slot lv">4레벨</div>
+        <div class="slot lv">3레벨</div>
+        <div class="slot lv">2레벨</div>
+        <div class="slot lv">1레벨</div>
+      </div>
+      <div class="label-down">↓ 아래</div>
     </div>
-    <div class="label-down">↓ 아래 · 1레벨</div>
-    <p class="crane">저속 상승: 아래(1) → 위(5) (막힌 칸만 스킵)</p>
-  </div>
-
-  <div class="shaft">
-    <h4><span class="case-id">경우 G</span><br>St1 주행 열 · 랙과 비간섭<br><small style="font-weight:500;color:var(--muted)">예: St 950~1050, Bay1은 3000대</small></h4>
-    <div class="label-up">↑ 위</div>
-    <div class="shaft-stack">
-      <div class="slot st">같은 Trav 위층 St (있으면)</div>
-      <div class="slot skip">랙 레벨 → 이 열에 기둥 없음 · 안 섬</div>
-      <div class="slot st">St1 · Lift 1000 (아래층)</div>
+    <div>
+      <div class="rail-title">저속 상승 순서 (생략 없이)</div>
+      <div class="arrow-row" style="font-size:1rem;color:var(--ink);font-weight:700;margin:12px 0">
+        1레벨 → 2레벨 → 3레벨 → 4레벨 → 5레벨
+      </div>
+      <p>저속 하강은 반대입니다. 5레벨 → 4레벨 → 3레벨 → 2레벨 → 1레벨.</p>
+      <p>만약 3레벨만 금지라면 순서는 1레벨 → 2레벨 → (3레벨 건너뜀) → 4레벨 → 5레벨 이 됩니다.</p>
     </div>
-    <div class="label-down">↓ 아래</div>
-    <p class="crane">주행·승강 같이 봐서 St 구역 → 같은 Trav St만</p>
-  </div>
-
-  <div class="shaft">
-    <h4><span class="case-id">경우 H</span><br>St1 주행 열 · 섞임<br><small style="font-weight:500;color:var(--muted)">금지 + St 점유 + 랙</small></h4>
-    <div class="label-up">↑ 위 · 끝</div>
-    <div class="shaft-stack">
-      <div class="slot lv">레벨 4 · 실제 랙 · 끝</div>
-      <div class="slot st">레벨 3 자리 · St3 (점유)</div>
-      <div class="slot pro">레벨 2 · 금지 → 스킵</div>
-      <div class="slot lv">레벨 1 · 랙</div>
-    </div>
-    <div class="label-down">↓ 아래 · 1레벨</div>
-    <p class="crane">이 줄은 <strong>St1 Trav에서만</strong>. Bay2로 안 감</p>
   </div>
 </div>
 
+<!-- 경우 G -->
+<div class="card">
+  <div class="case-id">경우 G · St1 주행 열 · 랙과 비간섭</div>
+  <p>
+    예: St 점유 Trav가 950~1050이고, Bay1 칸은 3000대에 있습니다.
+    이 Trav 열에는 랙 기둥이 없으므로, 랙 1레벨·2레벨·… 은 이 열의 승강 후보가 아닙니다.
+    같은 Trav에 서 있는 스테이션 높이만 후보입니다.
+  </p>
+  <div class="cols">
+    <div class="shaft">
+      <h4>이 열의 후보</h4>
+      <div class="label-up">↑ 위</div>
+      <div class="shaft-stack">
+        <div class="slot st">위층 St (같은 Trav에 있을 때)</div>
+        <div class="slot skip">1레벨 · 2레벨 · 3레벨 … → 이 열에 없음 · 안 섬</div>
+        <div class="slot st">St1 · Lift 1000</div>
+      </div>
+      <div class="label-down">↓ 아래</div>
+    </div>
+    <div>
+      <div class="rail-title">저속 상승 순서 (생략 없이)</div>
+      <div class="arrow-row" style="font-size:1rem;color:var(--ink);font-weight:700;margin:12px 0">
+        St1 → (1레벨 건너뜀) → (2레벨 건너뜀) → (3레벨 … 건너뜀) → 위층 St
+      </div>
+      <p>
+        위층 St가 없으면 St1에서 더 올라갈 스테이션 후보가 없습니다.
+        “랙 레벨을 생략한다”가 아니라, 이 Trav에서는 랙 레벨이 후보 목록에 처음부터 들어가지 않기 때문입니다.
+      </p>
+      <div class="callout">
+        주행·승강을 같이 봐서 “지금이 St 구역”이면 경우 G입니다.
+        Bay2로 이동하면 그때부터는 경우 F처럼 레벨만 보입니다.
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 경우 H -->
+<div class="card">
+  <div class="case-id">경우 H · St1 주행 열 · 섞임 (금지 + St 점유 + 랙)</div>
+  <p>
+    이 Trav에서는 랙 레벨과 스테이션이 한 줄에 섞입니다.
+    아래 예는 1레벨=랙, 2레벨=금지, 3레벨 자리에 St3 점유(티칭으로 섬), 4레벨=랙 끝입니다.
+    이 줄은 <strong>St1 Trav에서만</strong> 해당합니다. Bay2로 가면 경우 F로 바뀝니다.
+  </p>
+  <div class="cols">
+    <div class="shaft">
+      <h4>이 열의 후보 · 막힌 칸</h4>
+      <div class="label-up">↑ 위 · 끝</div>
+      <div class="shaft-stack">
+        <div class="slot lv">4레벨 · 랙 · 끝</div>
+        <div class="slot st">3레벨 자리 · St3 (점유·티칭으로 섬)</div>
+        <div class="slot pro">2레벨 · 금지 → 목표로 고르지 않음</div>
+        <div class="slot lv">1레벨 · 랙</div>
+      </div>
+      <div class="label-down">↓ 아래</div>
+    </div>
+    <div>
+      <div class="rail-title">저속 상승 순서 (생략 없이)</div>
+      <div class="arrow-row" style="font-size:1rem;color:var(--ink);font-weight:700;margin:12px 0">
+        1레벨 → (2레벨 건너뜀) → 3레벨(St3) → 4레벨
+      </div>
+      <p>
+        2레벨은 금지이므로 목표로 고르지 않습니다.
+        3레벨 자리는 St3가 점유했지만, St3 티칭점에는 설 수 있으므로 순서에 들어갑니다.
+        4레벨은 정상 랙입니다.
+      </p>
+      <div class="rail-title">저속 하강 순서</div>
+      <div class="arrow-row" style="font-size:1rem;color:var(--ink);font-weight:700;margin:12px 0">
+        4레벨 → 3레벨(St3) → (2레벨 건너뜀) → 1레벨
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 경우 I -->
 <div class="card">
   <div class="case-id">경우 I · 같은 Trav에 St만 높이 다름 (랙 점유 없음)</div>
-  <p>St 아래층 Lift1000, St 위층 Lift4000 → 상승 시 중간 랙 레벨 안 보고 St→St.</p>
-  <div class="shaft" style="max-width:260px;margin-top:10px">
-    <div class="label-up">↑ 위</div>
-    <div class="shaft-stack">
-      <div class="slot st">St 위층 · 4000</div>
-      <div class="slot skip">랙 Lv → 안 섬</div>
-      <div class="slot st">St 아래층 · 1000</div>
+  <p>
+    St 아래층 Lift 1000, St 위층 Lift 4000이고, 랙 칸과는 겹치지 않습니다.
+    경우 G와 같이 이 열에는 랙 레벨이 후보가 아닙니다.
+  </p>
+  <div class="cols">
+    <div class="shaft" style="max-width:280px">
+      <div class="label-up">↑ 위</div>
+      <div class="shaft-stack">
+        <div class="slot st">St 위층 · 4000</div>
+        <div class="slot skip">1·2·3…레벨 → 이 열에 없음</div>
+        <div class="slot st">St 아래층 · 1000</div>
+      </div>
+      <div class="label-down">↓ 아래</div>
     </div>
-    <div class="label-down">↓ 아래</div>
+    <div>
+      <div class="rail-title">저속 상승 순서 (생략 없이)</div>
+      <div class="arrow-row" style="font-size:1rem;color:var(--ink);font-weight:700;margin:12px 0">
+        St 아래층 → (랙 레벨 전부 건너뜀) → St 위층
+      </div>
+      <p>중간 랙 레벨을 “잠깐 보고 스킵”하는 것이 아니라, 후보 목록에 랙이 없어서 St→St로만 이어집니다.</p>
+    </div>
   </div>
 </div>
 
 <div class="card">
   <div class="case-id">경우 J · 포크 진출 중 승강 (스테이션)</div>
-  <p>센터 저속 줄과 다름. 그 St의 상·하 Offset 높이만 (입출고 높이).</p>
+  <p>
+    센터 저속 승강 줄과 다릅니다.
+    포크가 나간 뒤에는 그 스테이션의 상·하 Offset 높이(입출고 높이)만 후보입니다.
+  </p>
 </div>
 
 <div class="note">
-  <strong>경우 H vs F</strong><br>
-  St1 열에서 본 “금지·St3·랙” 섞인 줄이 Bay2에 그대로 보이면 안 된다.
-  Bay2이고 St가 그 주행을 안 먹었으면 경우 F처럼 레벨 순서만.
+  <strong>경우 H와 경우 F를 섞으면 안 됩니다.</strong><br>
+  St1 Trav에서 본 “1레벨 → (2레벨 건너뜀) → 3레벨(St3) → 4레벨” 줄이 Bay2에도 그대로 보이면 잘못된 이해입니다.
+  Bay2이고 St가 그 주행을 안 먹었으면 경우 F처럼 레벨 순서만 나옵니다.
 </div>
 
 <!-- ========== 구역 판별 ========== -->
@@ -364,29 +656,66 @@
 
 <!-- ========== 점유 영역 ========== -->
 <h2 id="sec-occupy">4′. St 점유 영역</h2>
-<p>Debug FROM~TO = St <strong>몸통(사각형)</strong>. 랙을 막는 단위 = <strong>베이×레벨 칸</strong> (경계 = 티칭 중점).</p>
 
-<div class="card">
-  <div class="rail-title">① 입력 흐름 (숫자 → 저장 → 점유)</div>
-  <div class="flow">
-    <div class="box">VEXI St <strong>점</strong><br>Trav/Lift/Depth</div>
-    <span class="arr">→</span>
-    <div class="box">Debug <strong>몸통</strong><br>Trav FROM~TO<br>Lift FROM~TO</div>
-    <span class="arr">→</span>
-    <div class="box">플래시 저장<br><code>SDm3</code></div>
-    <span class="arr">→</span>
-    <div class="box"><code>Sdim_BuildRange</code><br>Valid=1 (두 축 다 있을 때만)</div>
-    <span class="arr">→</span>
-    <div class="box">칸마다 겹침?<br><code>Cell_Relation</code></div>
-    <span class="arr">→</span>
-    <div class="box">먹힌 칸 =<br>금지처럼 스킵</div>
-  </div>
-  <p class="crane">주행·승강 둘 다 있어야 점유 인정. 한 축만 있으면 칸을 막지 않음.</p>
+<div class="callout">
+  <strong>먼저 두 가지를 구분합니다.</strong><br>
+  <strong>티칭점</strong>은 VEXI에 넣는 Trav/Lift <em>한 점</em>입니다. 크레인이 “여기가 St 정위치”라고 서는 목표입니다.<br>
+  <strong>점유 영역</strong>은 Debug로 넣는 Trav FROM~TO × Lift FROM~TO의 <em>네모난 사각형</em>입니다.
+  이 사각형이 랙의 어느 베이×레벨 <em>칸</em>과 겹치면, 그 칸만 수동·금지 검사에서 막힙니다.
+  티칭점이 배열에 보인다고 해서 그 칸이 점유된 것은 아닙니다.
 </div>
 
 <div class="card">
-  <div class="rail-title">② 2D (가로=Bay, 세로=Level · 아래=Lv1)</div>
-  <p>Trav가 Bay3~4와 겹치고 Lift가 Lv1만 겹치면 → <strong>B3×Lv1, B4×Lv1</strong>만 점유. 위 레벨은 유지.</p>
+  <div class="rail-title">① 처리 순서</div>
+  <p>
+    VEXI에 스테이션 티칭점을 넣은 뒤, 랙 칸과 겹칠 때만 Debug로 주행·승강 FROM~TO를 넣습니다.
+    주행과 승강이 모두 저장되어야 점유로 인정됩니다. 한 축만 있으면 사각형이 완성되지 않으므로 칸을 막지 않습니다.
+    저장된 값은 플래시에 남고, 부팅·설정 수신 후 각 베이·레벨 칸과 겹침을 다시 계산합니다.
+    칸 경계는 이웃 티칭점의 중점입니다.
+  </p>
+  <div class="flow">
+    <div class="box">티칭점<br>Trav / Lift</div>
+    <span class="arr">→</span>
+    <div class="box">점유 사각형<br>Trav FROM~TO<br>Lift FROM~TO</div>
+    <span class="arr">→</span>
+    <div class="box">칸 경계<br>(티칭 중점)</div>
+    <span class="arr">→</span>
+    <div class="box">겹친 칸만<br>스킵</div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="rail-title">② 눈으로 보는 예 — 티칭점과 점유 사각형 (주행축)</div>
+  <p>
+    아래는 Bay2~Bay5 구간을 펼친 그림입니다. 점선 네모는 각 Bay <strong>칸</strong>이고, 주황 네모는 St 점유 사각형(Trav FROM~TO)입니다.
+    주황 점이 티칭점입니다. 사각형이 Bay3·Bay4 칸과만 겹치면, 그 두 칸만 점유됩니다.
+  </p>
+  <div class="map">
+    <div class="axis-x" style="min-width:700px">
+      <!-- 대략 비율: B2=4190, mid23=4914, B3=5638, mid34=6314, B4=6990, mid45=7713, B5=8437 -->
+      <div class="cell-band" style="left:8%; width:18%">Bay2 칸</div>
+      <div class="cell-band" style="left:26%; width:18%">Bay3 칸</div>
+      <div class="cell-band" style="left:44%; width:18%">Bay4 칸</div>
+      <div class="cell-band" style="left:62%; width:20%">Bay5 칸</div>
+      <div class="occ-rect" style="left:28%; width:32%; height:70px; bottom:18px">
+        <div class="cap">St 점유 Trav FROM~TO (사각형)</div>
+      </div>
+      <div class="teach-pt" style="left:44%"><div class="lbl">티칭점 Trav</div></div>
+      <div class="tick" style="left:17%"><div class="line"></div><div class="nm">B2</div><div class="mm">4190</div></div>
+      <div class="tick" style="left:35%"><div class="line"></div><div class="nm">B3</div><div class="mm">5638</div></div>
+      <div class="tick" style="left:53%"><div class="line"></div><div class="nm">B4</div><div class="mm">6990</div></div>
+      <div class="tick" style="left:72%"><div class="line"></div><div class="nm">B5</div><div class="mm">8437</div></div>
+    </div>
+    <div class="leg">
+      <span><span class="swatch" style="background:rgba(47,111,143,0.2);border:1px dashed #2f6f8f"></span>Bay 칸 (중점~중점)</span>
+      <span><span class="swatch" style="background:rgba(196,92,38,0.35);border:2px solid #c45c26"></span>점유 사각형</span>
+      <span><span class="swatch" style="background:#c45c26;border-radius:50%"></span>티칭점</span>
+    </div>
+  </div>
+  <p>
+    승강도 같습니다. Lift FROM~TO 사각형이 Lv1 칸과만 겹치면, 위 그림의 Bay3·Bay4는 <strong>Lv1에서만</strong> 점유됩니다.
+    Lv2·Lv3의 Bay3·Bay4는 그대로 랙 칸으로 남습니다.
+  </p>
   <div style="overflow-x:auto;margin:12px 0">
     <div class="grid2d">
       <div class="hd"></div>
@@ -396,53 +725,136 @@
       <div class="rh">Lv2</div>
       <div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div>
       <div class="rh">Lv1 ↓</div>
-      <div class="g ok">랙</div><div class="g ok">랙</div><div class="g eat">St<br>점유</div><div class="g eat">St<br>점유</div><div class="g ok">랙</div><div class="g ok">랙</div>
+      <div class="g ok">랙</div><div class="g ok">랙</div><div class="g eat">점유</div><div class="g eat">점유</div><div class="g ok">랙</div><div class="g ok">랙</div>
     </div>
   </div>
-  <div class="arrow-row">주황 = 점유(해당 레벨 주행 시 스킵) · 초록 = 정상 랙</div>
+  <p class="crane">주황 칸만 그 레벨 주행에서 스킵됩니다. 티칭점은 오름차순 배열에 남아 수동으로 설 수 있습니다.</p>
 </div>
 
-<div class="cols">
-  <div class="card">
-    <div class="rail-title">③ 비간섭 (데모 St1)</div>
-    <p>St 몸통이 Bay1보다 앞(공중) → 칸과 미겹침 → 점유 없음.</p>
-    <div class="rail">
-      <div class="cell-bar" style="min-width:360px">
-        <div class="cell eaten"><span class="teach">St 몸통</span><span>900~1050</span></div>
-        <div class="cell"><span class="teach">Bay1</span><span>칸 ~3515부터</span></div>
-        <div class="cell"><span class="teach">Bay2…</span></div>
+<div class="card">
+  <div class="rail-title">③ 첫 Bay · 마지막 Bay · 첫 Level · 마지막 Level</div>
+  <p>
+    가운데 칸은 “앞 티칭과 뒤 티칭의 중점”이 양옆 경계입니다.
+    맨 앞과 맨 끝은 이웃이 한쪽뿐이므로, 바깥쪽 경계를 코드가 따로 잡습니다.
+  </p>
+  <div class="cols">
+    <div>
+      <p><strong>첫 Bay (Bay1)</strong></p>
+      <p>
+        안쪽 경계는 Bay1과 Bay2 티칭의 중점입니다.
+        바깥쪽 경계는 Bay1 티칭에서 (Bay2−Bay1)/2 만큼 더 앞쪽으로 연장한 위치입니다.
+        점유 사각형이 이 Bay1 칸과 조금만 겹쳐도 Bay1은 점유됩니다.
+      </p>
+      <div class="map" style="padding-bottom:20px">
+        <div class="axis-x" style="min-width:420px;height:100px">
+          <div class="cell-band" style="left:5%; width:40%">Bay1 칸<br>(바깥 연장 포함)</div>
+          <div class="cell-band" style="left:45%; width:40%">Bay2 칸</div>
+          <div class="occ-rect" style="left:8%; width:28%; height:55px; bottom:22px"><div class="cap">점유</div></div>
+          <div class="tick" style="left:25%"><div class="line"></div><div class="nm">B1</div><div class="mm">2840</div></div>
+          <div class="tick" style="left:65%"><div class="line"></div><div class="nm">B2</div><div class="mm">4190</div></div>
+        </div>
       </div>
-      <div class="arrow-row">겹침 없음 → 점유 입력 없이도 Bay 유지</div>
+    </div>
+    <div>
+      <p><strong>마지막 Bay (Bay16)</strong></p>
+      <p>
+        안쪽 경계는 Bay15와 Bay16 중점입니다.
+        바깥쪽 경계는 Bay16 티칭에서 (Bay16−Bay15)/2 만큼 더 뒤쪽으로 연장한 위치입니다.
+        St가 랙 끝 뒤에 있어도, 사각형이 Bay16 칸과 겹치면 Bay16이 점유됩니다.
+      </p>
+      <div class="map" style="padding-bottom:20px">
+        <div class="axis-x" style="min-width:420px;height:100px">
+          <div class="cell-band" style="left:10%; width:35%">Bay15 칸</div>
+          <div class="cell-band" style="left:45%; width:45%">Bay16 칸<br>(바깥 연장 포함)</div>
+          <div class="occ-rect" style="left:55%; width:35%; height:55px; bottom:22px"><div class="cap">점유</div></div>
+          <div class="tick" style="left:28%"><div class="line"></div><div class="nm">B15</div></div>
+          <div class="tick" style="left:62%"><div class="line"></div><div class="nm">B16</div><div class="mm">23792</div></div>
+        </div>
+      </div>
     </div>
   </div>
-  <div class="card">
-    <div class="rail-title">④ 침범 (랙 안 St)</div>
-    <p>몸통이 중점 경계를 가로지르면 해당 칸만 점유.</p>
-    <div class="rail">
-      <div class="cell-bar" style="min-width:360px">
-        <div class="cell"><span class="teach">B2</span></div>
-        <div class="cell eaten"><span class="teach">B3 점유</span><span class="bnd"></span></div>
-        <div class="cell eaten"><span class="teach">B4 점유</span></div>
-        <div class="cell"><span class="teach">B5</span></div>
+  <p>
+    <strong>첫 Level · 마지막 Level</strong>도 같은 규칙입니다.
+    승강축에서 Lv1의 아래쪽, 끝 레벨의 위쪽은 “바깥 연장”으로 칸이 잡히고,
+    Lift FROM~TO 사각형이 그 칸과 겹치면 해당 레벨이 점유됩니다.
+    가운데 레벨은 위·아래 이웃 티칭의 중점이 경계입니다.
+  </p>
+  <div class="cols">
+    <div>
+      <p><strong>첫 Level (Lv1) — 승강축</strong></p>
+      <p>
+        위쪽 경계는 Lv1과 Lv2 티칭의 중점입니다.
+        아래쪽 경계는 Lv1 티칭에서 (Lv2−Lv1)/2 만큼 더 아래로 연장한 위치입니다.
+        점유 사각형이 이 칸과 겹치면 Lv1이 점유됩니다.
+      </p>
+      <div class="shaft">
+        <div class="label-up">↑ 높이</div>
+        <div class="shaft-stack">
+          <div class="slot lv">Lv2 칸</div>
+          <div class="slot" style="background:#f3d6c8;color:var(--st);border:2px solid var(--st)">Lv1 칸 (아래 바깥 연장 포함)<br><small>점유 사각형이 여기와 겹치면 Lv1 점유</small></div>
+        </div>
+        <div class="label-down">↓ 바닥 쪽</div>
       </div>
-      <div class="arrow-row">경계에만 닿으면 침범으로 보지 않음</div>
+    </div>
+    <div>
+      <p><strong>마지막 Level (데모 Lv3) — 승강축</strong></p>
+      <p>
+        아래쪽 경계는 Lv2와 Lv3 중점입니다.
+        위쪽 경계는 Lv3 티칭에서 (Lv3−Lv2)/2 만큼 더 위로 연장한 위치입니다.
+        사각형이 그 칸과 겹치면 끝 레벨이 점유됩니다.
+      </p>
+      <div class="shaft">
+        <div class="label-up">↑ 천장 쪽 (바깥 연장)</div>
+        <div class="shaft-stack">
+          <div class="slot" style="background:#f3d6c8;color:var(--st);border:2px solid var(--st)">Lv3 칸 (위 바깥 연장 포함)<br><small>점유 사각형이 여기와 겹치면 Lv3 점유</small></div>
+          <div class="slot lv">Lv2 칸</div>
+          <div class="slot lv">Lv1 칸</div>
+        </div>
+        <div class="label-down">↓</div>
+      </div>
+    </div>
+  </div>
+  <div class="note">
+    점유 사각형이 칸 경계에 <strong>딱 닿기만</strong> 하고 안으로 들어가지 않으면, 침범(점유)으로 보지 않습니다.
+    이 경우는 시작·끝 mm를 다시 확인하는 것이 안전합니다.
+  </div>
+</div>
+
+<div class="card">
+  <div class="rail-title">④ 비간섭과 침범</div>
+  <div class="cols">
+    <div>
+      <p><strong>비간섭 (데모 St1)</strong></p>
+      <p>
+        St1 티칭과 점유 사각형이 Bay1 칸보다 앞 공중에 있으면, 어떤 베이×레벨 칸과도 겹치지 않습니다.
+        이 경우 Debug 점유를 넣지 않아도 Bay는 막히지 않습니다.
+        다만 티칭점은 주행 오름차순 배열에 St로 들어갑니다.
+      </p>
+    </div>
+    <div>
+      <p><strong>침범 (랙 안 St)</strong></p>
+      <p>
+        점유 사각형이 하나 이상의 칸과 겹치면 그 칸만 막힙니다.
+        수동 주행은 “지금 서 있는 레벨” 기준으로 막힌 Bay만 스킵하고,
+        수동 승강은 “지금 Trav 열” 기준으로 막힌 Level만 스킵합니다.
+      </p>
     </div>
   </div>
 </div>
 
 <div class="card">
-  <div class="rail-title">⑤ 적용처</div>
+  <div class="rail-title">⑤ 어디에 쓰이는지</div>
   <table class="simple">
-    <tr><th>기능</th><th>동작</th></tr>
-    <tr><td>수동 주행</td><td>현재 레벨에서 점유 Bay 스킵 · St 점은 후보 유지</td></tr>
-    <tr><td>수동 승강</td><td>현재 Trav 열에서 점유 Level 스킵 · 같은 Trav St는 후보</td></tr>
-    <tr><td>금지 검사</td><td>점유 칸을 금지와 동일하게 처리</td></tr>
-    <tr><td>위치 표시</td><td>점유와 별개 · St는 InPos±tol로 인식</td></tr>
+    <tr><th>기능</th><th>설명</th></tr>
+    <tr><td>수동 주행</td><td>현재 레벨에서 점유된 Bay는 목표로 고르지 않습니다. St 티칭점은 그대로 후보입니다.</td></tr>
+    <tr><td>수동 승강</td><td>현재 Trav에서 점유된 Level은 건너뜁니다. 같은 Trav의 St 높이는 후보입니다.</td></tr>
+    <tr><td>금지 검사</td><td>점유 칸은 금지 칸과 같이 취급합니다.</td></tr>
+    <tr><td>화면 표시</td><td>점유와는 별개로, St InPos 창 안이면 St 번호만 표시합니다.</td></tr>
   </table>
-</div>
-
-<div class="note">
-  <strong>금지 vs 점유</strong> — 금지는 운영상 제외 칸. 점유는 St 몸통이 덮은 칸. St 영역을 금지만으로 대체하지 않음.
+  <p>
+    금지랙은 운영상 “이 칸을 쓰지 말라”는 설정이고, 점유는 St 몸통이 덮은 칸입니다.
+    스테이션 자리를 금지만으로 흉내 내는 방식은 권장하지 않습니다.
+  </p>
 </div>
 
 <!-- ========== 화면~한눈에 ========== -->
@@ -533,40 +945,43 @@
   <tr><td>포크 진출 · St</td><td>상·하 Offset만</td></tr>
 </table>
 
-<!-- ========== 시뮬 시나리오 전부 ========== -->
-<h2 id="sec-sim">11. St 배치 시나리오</h2>
+<!-- ========== 시나리오 ========== -->
+<h2 id="sec-sim">11. 시나리오</h2>
 <p>
-  데모 Bay/Level 고정, St(점유·금지)만 바꾼 경우.<br>
-  St 정위치 → 표시 <code>St=N</code>(Bay/Lv=0) · 목표는 해당 St/Bay 티칭 · 수동은 아래 후보 체인.
+  이 장에서는 데모의 Bay·Level 티칭은 그대로 두고, 스테이션 위치와 점유만 바꾼 경우를 시나리오별로 설명합니다.
+  각 시나리오에서 화면 표시, 정위치, 수동 후보가 어떻게 달라지는지 그림과 함께 봅니다.
 </p>
 
 <!-- S1 -->
 <div class="card">
-  <div class="sim-id">S1 · 데모 원본 (비간섭)</div>
-  <p>St1 Trav1000 / Lift1000 · Sdim이 Bay1 앞 공중 · St3 Trav25200</p>
+  <div class="sim-id">시나리오 S1 · 데모 원본 (비간섭)</div>
+  <p>
+    St1은 Trav 1000 / Lift 1000이고, 점유 사각형도 Bay1 칸보다 앞 공중에 있습니다.
+    따라서 어떤 베이×레벨 칸도 점유하지 않습니다. St3는 Trav 25200으로 랙 뒤에 있습니다.
+  </p>
   <div class="rail">
-    <div class="rail-title">주행 (Lv1 = Lv2 동일)</div>
+    <div class="rail-title">수동 주행 후보 (Lv1과 Lv2가 동일합니다. 점유 칸이 없기 때문입니다.)</div>
     <div class="rail-track tall" style="min-width:640px">
-      <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St1</span></div><div class="mm">1000</div></div>
+      <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St1</span></div><div class="mm">티칭 1000</div></div>
       <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B1</div><div class="mm">2840</div></div>
       <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B2</div><div class="mm">4190</div></div>
       <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">…B16</div><div class="mm">23792</div></div>
       <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St3</span></div><div class="mm">25200</div></div>
     </div>
-    <div class="arrow-row">St1 → B1(2840) → B2(4190) → … → B16(23792) → St3</div>
+    <div class="arrow-row">St1 → B1 → B2 → … → B16 → St3</div>
   </div>
   <div class="cols" style="margin-top:12px">
     <div class="shaft">
-      <h4>승강 @St1 Trav (독립 St)</h4>
+      <h4>승강 @St1 Trav (독립 St 구역)</h4>
       <div class="label-up">↑</div>
       <div class="shaft-stack">
-        <div class="slot skip">랙 레벨 안 섬</div>
-        <div class="slot st">St1 · 1000</div>
+        <div class="slot skip">랙 레벨은 이 열에 없음</div>
+        <div class="slot st">St1 티칭 · 1000</div>
       </div>
       <div class="label-down">↓</div>
     </div>
     <div class="shaft">
-      <h4>승강 @Bay2 (순수 랙)</h4>
+      <h4>승강 @Bay2 (순수 랙 열)</h4>
       <div class="label-up">↑</div>
       <div class="shaft-stack">
         <div class="slot lv">Lv3 · 5000</div>
@@ -580,67 +995,106 @@
 
 <!-- S2 -->
 <div class="card">
-  <div class="sim-id">S2 · St1을 Bay3~4 · Lv1에 끼움</div>
-  <p>Bay3=5638 · Bay4=6990 · 중점≈6314. St1 Trav를 그 사이, Lv1에서 B3·B4 점유</p>
+  <div class="sim-id">시나리오 S2 · St1을 Bay3~4 사이 · Lv1만 점유</div>
+  <p>
+    Bay3 티칭은 5638 mm, Bay4 티칭은 6990 mm이고, 두 칸의 중점 경계는 약 6314 mm입니다.
+    St1 티칭 Trav를 그 사이(예: 5850)에 두고, 점유 사각형의 Trav는 Bay3·Bay4 칸과 겹치게, Lift는 Lv1 칸과만 겹치게 잡습니다.
+  </p>
+
+  <div class="rail-title">점유는 Lv1의 B3·B4만입니다 (2D)</div>
+  <div style="overflow-x:auto;margin:8px 0 16px">
+    <div class="grid2d">
+      <div class="hd"></div>
+      <div class="hd">B1</div><div class="hd">B2</div><div class="hd">B3</div><div class="hd">B4</div><div class="hd">B5</div><div class="hd">B6</div>
+      <div class="rh">Lv2 ↑</div>
+      <div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div>
+      <div class="rh">Lv1 ↓</div>
+      <div class="g ok">랙</div><div class="g ok">랙</div><div class="g eat">점유</div><div class="g eat">점유</div><div class="g ok">랙</div><div class="g ok">랙</div>
+    </div>
+  </div>
+  <div class="callout">
+    <strong>왜 Lv2 줄에도 St1이 보이나요?</strong><br>
+    Lv2에서는 B3·B4가 <em>점유되지 않았습니다</em>. 그래서 Bay3·Bay4는 정상 후보로 남습니다.
+    그런데 St1 <strong>티칭점</strong>은 점유와 무관하게 주행 오름차순 배열에 항상 들어 있습니다.
+    그래서 Lv2 전진 줄에도 St1이 “서는 점”으로 끼어 보입니다.
+    그림에서 St1이 Bay 사이가 아니라 점 하나로 튀어 보이는 것은, 점유가 아니라 <strong>티칭점</strong>이기 때문입니다.
+  </div>
+
   <div class="cols">
     <div>
-      <div class="rail-title">Lv1 주행</div>
+      <div class="rail-title">Lv1에서 저속 전진할 때</div>
+      <p>
+        지금 레벨이 1이므로, 점유된 Bay3·Bay4는 목표로 고르지 않습니다.
+        St1 티칭점에는 설 수 있습니다. 그래서 순서는 B1 → B2 → St1(티칭) → B5 … 입니다.
+      </p>
       <div class="rail">
         <div class="rail-track" style="min-width:480px">
           <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B1</div></div>
           <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B2</div></div>
-          <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St1</span></div></div>
-          <div class="node pro"><div class="dot" style="background:var(--pro)"></div><div class="lbl">B3·4<br>스킵</div></div>
+          <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St1</span><br>티칭점</div></div>
+          <div class="node pro"><div class="dot" style="background:var(--pro)"></div><div class="lbl">B3·B4<br>점유→스킵</div></div>
           <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B5…</div></div>
         </div>
-        <div class="arrow-row">B1 → B2 → St1 → B5 → …</div>
+        <div class="arrow-row">B1 → B2 → St1(티칭) → B5 → …</div>
       </div>
     </div>
     <div>
-      <div class="rail-title">Lv2 주행 (미점유)</div>
+      <div class="rail-title">Lv2에서 저속 전진할 때</div>
+      <p>
+        Lv2 칸은 점유 사각형과 겹치지 않으므로 B3·B4를 스킵하지 않습니다.
+        St1 티칭점은 배열에 그대로 있으므로, Bay3와 Bay4 사이 mm에 St1이 한 번 끼어 듭니다.
+        “Lv2가 점유됐다”는 뜻이 아닙니다.
+      </p>
       <div class="rail">
-        <div class="rail-track" style="min-width:480px">
+        <div class="rail-track" style="min-width:520px">
           <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B1</div></div>
           <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B2</div></div>
-          <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B3</div></div>
-          <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St1</span></div></div>
-          <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B4…</div></div>
+          <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B3<br>정상</div></div>
+          <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St1</span><br>티칭점만</div></div>
+          <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B4<br>정상</div></div>
+          <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B5…</div></div>
         </div>
-        <div class="arrow-row">B1 → B2 → B3 → St1 → B4 → …</div>
+        <div class="arrow-row">B1 → B2 → B3 → St1(티칭) → B4 → B5 → …</div>
       </div>
     </div>
   </div>
-  <div class="shaft" style="max-width:280px;margin-top:12px">
-    <h4>승강 @St1 Trav (섞임)</h4>
+
+  <div class="shaft" style="max-width:320px;margin-top:16px">
+    <h4>승강 @St1 Trav 열</h4>
+    <p class="crane">이 Trav에서는 랙 레벨과 St 높이가 같이 후보가 될 수 있습니다.</p>
     <div class="label-up">↑</div>
     <div class="shaft-stack">
       <div class="slot lv">Lv3</div>
       <div class="slot lv">Lv2</div>
-      <div class="slot st">St1 · Lv1 높이</div>
+      <div class="slot st">St1 티칭 (Lv1 높이대)</div>
     </div>
-    <div class="label-down">↓ · @Bay2는 Lv만</div>
+    <div class="label-down">↓ · Bay2 열로 가면 St1은 없고 레벨만 보입니다</div>
   </div>
 </div>
 
 <!-- S3 -->
 <div class="card">
-  <div class="sim-id">S3 · St1은 랙 앞 공중 · Lift만 4000</div>
-  <p>Trav/Sdim은 S1과 같고 높이만 변경 → Bay 줄은 S1과 동일, 승강만 St@4000</p>
+  <div class="sim-id">시나리오 S3 · St1은 랙 앞 공중 · Lift만 4000으로 올림</div>
+  <p>
+    Trav와 점유 사각형은 시나리오 S1과 같고, St1 티칭 Lift만 4000으로 바꿉니다.
+    Bay1 칸보다 앞 공중에 있으므로 어떤 베이×레벨도 점유하지 않습니다.
+    따라서 수동 주행 후보는 S1과 같고, 달라지는 것은 St1 Trav 열에서의 승강 높이뿐입니다.
+  </p>
   <div class="cols">
     <div class="rail">
-      <div class="rail-title">주행</div>
+      <div class="rail-title">수동 주행 (점유 없음 · Lv와 무관하게 동일)</div>
       <div class="rail-track" style="min-width:400px">
-        <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St1</span></div><div class="mm">Trav1000</div></div>
+        <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St1</span></div><div class="mm">Trav 1000</div></div>
         <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B1…B16</div></div>
         <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St3</span></div></div>
       </div>
     </div>
     <div class="shaft">
-      <h4>승강 @St1 (독립)</h4>
+      <h4>승강 @St1 Trav (독립 St 구역)</h4>
       <div class="label-up">↑</div>
       <div class="shaft-stack">
-        <div class="slot st">St1 · 4000</div>
-        <div class="slot skip">랙 Lv 안 섬</div>
+        <div class="slot st">St1 티칭 · 4000</div>
+        <div class="slot skip">이 열에는 랙 레벨이 없습니다</div>
       </div>
       <div class="label-down">↓</div>
     </div>
@@ -649,61 +1103,87 @@
 
 <!-- S4 -->
 <div class="card">
-  <div class="sim-id">S4 · 같은 Trav에 St1(아래) + St3(위)</div>
-  <p>둘 다 Trav=1000 · St1 Lift1000 / St3 Lift4000 · 랙 점유 없음</p>
+  <div class="sim-id">시나리오 S4 · 같은 Trav에 St1(아래)과 St3(위)</div>
+  <p>
+    St1과 St3의 Trav 티칭을 둘 다 1000 mm로 맞춥니다. St1 Lift는 1000, St3 Lift는 4000입니다.
+    점유 사각형이 랙 칸과 겹치지 않으면 Bay는 막히지 않습니다.
+    주행 오름차순에는 Trav가 같아서 St가 한 점처럼 보일 수 있지만, 승강은 높이로 두 스테이션을 구분합니다.
+  </p>
   <div class="cols">
     <div class="shaft">
       <h4>승강 @Trav=1000 (독립 St 구역)</h4>
+      <p class="crane">이 열에는 랙 레벨이 없고, St만 높이 순으로 후보가 됩니다.</p>
       <div class="label-up">↑</div>
       <div class="shaft-stack">
         <div class="slot st">St3 · 4000</div>
-        <div class="slot skip">중간 랙 Lv 안 섬</div>
+        <div class="slot skip">중간 랙 레벨은 이 열에 없음</div>
         <div class="slot st">St1 · 1000</div>
       </div>
-      <div class="label-down">↓ · St1 → St3</div>
+      <div class="label-down">↓ · 수동 승강: St1 → St3</div>
     </div>
     <div class="shaft">
-      <h4>승강 @Bay2</h4>
+      <h4>승강 @Bay2 (순수 랙 열)</h4>
+      <p class="crane">Bay2 Trav로 가면 St1·St3는 후보에 없고 레벨만 보입니다.</p>
       <div class="label-up">↑</div>
       <div class="shaft-stack">
         <div class="slot lv">Lv3</div>
         <div class="slot lv">Lv2</div>
         <div class="slot lv">Lv1</div>
       </div>
-      <div class="label-down">↓ · St 줄 아님</div>
+      <div class="label-down">↓</div>
     </div>
   </div>
-  <p class="crane">주행 배열에는 St가 Trav 같아도 점 하나처럼 보이지만, 승강은 높이로 둘을 구분.</p>
 </div>
 
 <!-- S5 -->
 <div class="card">
-  <div class="sim-id">S5 · St3를 Bay14~15 사이 · Lv2</div>
-  <p>Bay14=20993 · Bay15=22434 · 중점≈21713. St3를 그 사이·Lift3000 · Lv2에서 B14·B15 점유</p>
+  <div class="sim-id">시나리오 S5 · St3를 Bay14~15 사이 · Lv2만 점유</div>
+  <p>
+    Bay14 티칭은 20993 mm, Bay15 티칭은 22434 mm이고, 중점 경계는 약 21713 mm입니다.
+    St3 티칭을 그 사이·Lift 3000에 두고, 점유 사각형의 Trav는 Bay14·Bay15 칸과, Lift는 Lv2 칸과만 겹치게 잡습니다.
+  </p>
+  <div class="rail-title">점유는 Lv2의 B14·B15만입니다 (2D)</div>
+  <div style="overflow-x:auto;margin:8px 0 16px">
+    <div class="grid2d" style="grid-template-columns: 56px repeat(5, 72px)">
+      <div class="hd"></div>
+      <div class="hd">…B13</div><div class="hd">B14</div><div class="hd">B15</div><div class="hd">B16</div><div class="hd">…</div>
+      <div class="rh">Lv3 ↑</div>
+      <div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g air">—</div>
+      <div class="rh">Lv2</div>
+      <div class="g ok">랙</div><div class="g eat">점유</div><div class="g eat">점유</div><div class="g ok">랙</div><div class="g air">—</div>
+      <div class="rh">Lv1 ↓</div>
+      <div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g air">—</div>
+    </div>
+  </div>
+  <div class="callout">
+    Lv1에서는 B14·B15가 점유되지 않았으므로 정상 후보입니다.
+    그래도 St3 <strong>티칭점</strong>은 배열에 남아 Bay14와 Bay15 사이 mm에 끼어 보입니다.
+    Lv2에서만 B14·B15를 스킵하고, St3 티칭점에는 설 수 있습니다.
+  </div>
   <div class="cols">
     <div>
-      <div class="rail-title">Lv1 주행</div>
+      <div class="rail-title">Lv1에서 저속 전진할 때</div>
       <div class="rail">
         <div class="rail-track" style="min-width:420px">
           <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">…B13</div></div>
-          <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B14</div></div>
-          <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St3</span></div></div>
-          <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B15</div></div>
+          <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B14<br>정상</div></div>
+          <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St3</span><br>티칭점</div></div>
+          <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B15<br>정상</div></div>
           <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B16</div></div>
         </div>
-        <div class="arrow-row">… → B14 → St3 → B15 → B16</div>
+        <div class="arrow-row">… → B14 → St3(티칭) → B15 → B16</div>
       </div>
     </div>
     <div>
-      <div class="rail-title">Lv2 주행</div>
+      <div class="rail-title">Lv2에서 저속 전진할 때</div>
       <div class="rail">
         <div class="rail-track" style="min-width:420px">
           <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">…B13</div></div>
-          <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St3</span></div></div>
-          <div class="node pro"><div class="dot" style="background:var(--pro)"></div><div class="lbl">B14·15<br>스킵</div></div>
+          <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St3</span><br>티칭점</div></div>
+          <div class="node pro"><div class="dot" style="background:var(--pro)"></div><div class="lbl">B14·B15<br>점유→스킵</div></div>
           <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B16</div></div>
         </div>
-        <div class="arrow-row">… → B13 → St3 → B16</div>
+        <div class="arrow-row">… → B13 → St3(티칭) → B16</div>
       </div>
     </div>
   </div>
@@ -711,8 +1191,22 @@
 
 <!-- S6 -->
 <div class="card">
-  <div class="sim-id">S6 · 금지랙 Bay7 × Lv2만</div>
-  <p>St는 데모 원본. 금지만 추가.</p>
+  <div class="sim-id">시나리오 S6 · 금지랙 Bay7 × Lv2만 (St 점유 없음)</div>
+  <p>
+    스테이션은 시나리오 S1(데모 원본)과 같고, 운영 설정으로 Bay7·Lv2만 금지합니다.
+    금지는 점유 사각형과 별개이지만, 수동·금지 검사에서는 해당 칸을 마찬가지로 건너뜁니다.
+  </p>
+  <div class="rail-title">금지 칸만 표시 (2D)</div>
+  <div style="overflow-x:auto;margin:8px 0 16px">
+    <div class="grid2d" style="grid-template-columns: 56px repeat(5, 64px)">
+      <div class="hd"></div>
+      <div class="hd">B5</div><div class="hd">B6</div><div class="hd">B7</div><div class="hd">B8</div><div class="hd">B9</div>
+      <div class="rh">Lv2 ↑</div>
+      <div class="g ok">랙</div><div class="g ok">랙</div><div class="g eat">금지</div><div class="g ok">랙</div><div class="g ok">랙</div>
+      <div class="rh">Lv1 ↓</div>
+      <div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div>
+    </div>
+  </div>
   <div class="cols">
     <div>
       <div class="rail-title">Lv1 — Bay7 정상</div>
@@ -722,10 +1216,11 @@
           <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B7</div></div>
           <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B8</div></div>
         </div>
+        <div class="arrow-row">B6 → B7 → B8</div>
       </div>
     </div>
     <div>
-      <div class="rail-title">Lv2 — Bay7 스킵</div>
+      <div class="rail-title">Lv2 — Bay7만 스킵</div>
       <div class="rail">
         <div class="rail-track" style="min-width:360px">
           <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B6</div></div>
@@ -740,72 +1235,143 @@
 
 <!-- S7 -->
 <div class="card">
-  <div class="sim-id">S7 · St1 Sdim이 Bay2 × Lv1만</div>
-  <p>Bay2=4190 · 칸≈3515~4914. St1 Trav≈4190 · Lv1에서 B2만 점유</p>
+  <div class="sim-id">시나리오 S7 · St1 점유가 Bay2 × Lv1만</div>
+  <p>
+    Bay2 티칭은 4190 mm이고, Bay2 칸은 대략 3515~4914 mm입니다.
+    St1 티칭 Trav를 약 4190에 두고, 점유 사각형이 Bay2 칸·Lv1 칸과만 겹치게 잡습니다.
+    한 칸만 먹히는 경우입니다.
+  </p>
+  <div class="rail-title">점유는 Lv1의 B2만입니다 (2D)</div>
+  <div style="overflow-x:auto;margin:8px 0 16px">
+    <div class="grid2d" style="grid-template-columns: 56px repeat(4, 64px)">
+      <div class="hd"></div>
+      <div class="hd">B1</div><div class="hd">B2</div><div class="hd">B3</div><div class="hd">B4</div>
+      <div class="rh">Lv2 ↑</div>
+      <div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div>
+      <div class="rh">Lv1 ↓</div>
+      <div class="g ok">랙</div><div class="g eat">점유</div><div class="g ok">랙</div><div class="g ok">랙</div>
+    </div>
+  </div>
   <div class="cols">
     <div>
-      <div class="rail-title">Lv1</div>
+      <div class="rail-title">Lv1에서 저속 전진할 때</div>
+      <p>Bay2는 점유되어 스킵하고, St1 티칭점에는 설 수 있습니다.</p>
       <div class="rail">
         <div class="rail-track" style="min-width:400px">
           <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B1</div></div>
-          <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St1</span></div></div>
-          <div class="node pro"><div class="dot" style="background:var(--pro)"></div><div class="lbl">B2<br>스킵</div></div>
+          <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St1</span><br>티칭점</div></div>
+          <div class="node pro"><div class="dot" style="background:var(--pro)"></div><div class="lbl">B2<br>점유→스킵</div></div>
           <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B3…</div></div>
         </div>
-        <div class="arrow-row">B1 → St1 → B3 → …</div>
+        <div class="arrow-row">B1 → St1(티칭) → B3 → …</div>
       </div>
     </div>
     <div>
-      <div class="rail-title">Lv2</div>
+      <div class="rail-title">Lv2에서 저속 전진할 때</div>
+      <p>Lv2의 Bay2는 점유되지 않았으므로 정상입니다. St1 티칭점은 배열에 그대로 끼어 있습니다.</p>
       <div class="rail">
         <div class="rail-track" style="min-width:400px">
           <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B1</div></div>
-          <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St1</span></div></div>
-          <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B2</div></div>
+          <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St1</span><br>티칭점</div></div>
+          <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B2<br>정상</div></div>
           <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B3…</div></div>
         </div>
-        <div class="arrow-row">B1 → St1 → B2 → B3 → …</div>
+        <div class="arrow-row">B1 → St1(티칭) → B2 → B3 → …</div>
       </div>
     </div>
   </div>
-  <div class="shaft" style="max-width:300px;margin-top:12px">
-    <h4>승강 @Bay2=4190 Trav≈St1 (같은 열)</h4>
+  <div class="shaft" style="max-width:340px;margin-top:12px">
+    <h4>승강 @Bay2 Trav ≈ St1 Trav (같은 열)</h4>
+    <p class="crane">같은 Trav에 St 티칭이 있으면 승강 후보에도 St가 끼어듭니다.</p>
     <div class="label-up">↑</div>
     <div class="shaft-stack">
       <div class="slot lv">Lv3</div>
       <div class="slot lv">Lv2</div>
-      <div class="slot st">St1 · 1000</div>
+      <div class="slot st">St1 티칭 · 1000 (Lv1 높이대)</div>
     </div>
-    <div class="label-down">↓ · St가 그 Trav에 있으면 승강에도 끼어듦</div>
+    <div class="label-down">↓</div>
   </div>
 </div>
 
 <!-- S8 -->
 <div class="card">
-  <div class="sim-id">S8 · St1을 랙 뒤 (Trav≈24380)</div>
-  <p>Bay16 뒤쪽. St3(25200) 바로 앞. Bay16 칸(중점~바깥)과 Sdim이 겹치면 그 레벨에서 B16 스킵 가능.</p>
+  <div class="sim-id">시나리오 S8 · St1을 랙 뒤 (Trav≈24380) · 마지막 Bay와 겹침 가능</div>
+  <p>
+    St1 티칭을 Bay16(23792) 뒤·St3(25200) 바로 앞인 약 24380에 둡니다.
+    마지막 Bay 칸은 Bay15~Bay16 중점부터 Bay16 바깥 연장까지입니다.
+    점유 사각형이 그 Bay16 칸과 겹치면, 겹친 레벨에서만 Bay16이 스킵됩니다.
+    겹치지 않으면 Bay16은 정상 후보로 남고, 배열은 … → B16 → St1 → St3 순입니다.
+  </p>
+  <div class="map" style="padding-bottom:24px">
+    <div class="axis-x" style="min-width:560px;height:110px">
+      <div class="cell-band" style="left:8%; width:28%">Bay15 칸</div>
+      <div class="cell-band" style="left:36%; width:34%">Bay16 칸<br>(바깥 연장)</div>
+      <div class="occ-rect" style="left:48%; width:30%; height:58px; bottom:24px"><div class="cap">점유(겹치면 B16 점유)</div></div>
+      <div class="teach-pt" style="left:72%"><div class="lbl">St1 티칭</div></div>
+      <div class="tick" style="left:22%"><div class="line"></div><div class="nm">B15</div></div>
+      <div class="tick" style="left:50%"><div class="line"></div><div class="nm">B16</div><div class="mm">23792</div></div>
+      <div class="tick" style="left:88%"><div class="line"></div><div class="nm">St3</div><div class="mm">25200</div></div>
+    </div>
+  </div>
   <div class="rail">
+    <div class="rail-title">수동 주행 후보 (Bay16 미겹침일 때)</div>
     <div class="rail-track" style="min-width:520px">
       <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">…B15</div></div>
       <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B16</div></div>
       <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St1</span></div><div class="mm">24380</div></div>
       <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St3</span></div><div class="mm">25200</div></div>
     </div>
-    <div class="arrow-row">… → B15 → (B16?) → St1 → St3 · 표시·InPos 둘 다 OK</div>
+    <div class="arrow-row">… → B15 → B16 → St1 → St3 · 표시·정위치는 티칭점 기준이라 둘 다 가능합니다</div>
   </div>
 </div>
 
 <!-- S9 -->
 <div class="card">
-  <div class="sim-id">S9 · St1을 Bay9~10 사이 · Lv3</div>
-  <p>Bay9=14037 · Bay10=15396 · 중점≈14716. Trav를 그 사이·Lift5000</p>
-  <div class="rail">
-    <div class="rail-title">주행 (해당 레벨에서 먹힌 Bay만 스킵)</div>
-    <div class="rail-track" style="min-width:480px">
-      <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">…B9</div></div>
-      <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St1</span></div><div class="mm">14706</div></div>
-      <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B10…</div></div>
-      <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St3</span></div></div>
+  <div class="sim-id">시나리오 S9 · St1을 Bay9~10 사이 · Lv3(끝 레벨)만 점유</div>
+  <p>
+    Bay9 티칭은 14037 mm, Bay10 티칭은 15396 mm이고, 중점은 약 14716 mm입니다.
+    St1 Trav를 그 사이(예: 14706), Lift를 5000(데모 Lv3)에 두고,
+    점유 사각형의 Lift는 끝 레벨(Lv3) 칸과만 겹치게 잡습니다.
+    끝 레벨도 위쪽 바깥 연장이 있으므로, 사각형이 그 칸 안으로 들어가면 Lv3가 점유됩니다.
+  </p>
+  <div class="rail-title">점유는 Lv3의 B9·B10만입니다 (2D)</div>
+  <div style="overflow-x:auto;margin:8px 0 16px">
+    <div class="grid2d" style="grid-template-columns: 56px repeat(4, 64px)">
+      <div class="hd"></div>
+      <div class="hd">B8</div><div class="hd">B9</div><div class="hd">B10</div><div class="hd">B11</div>
+      <div class="rh">Lv3 ↑</div>
+      <div class="g ok">랙</div><div class="g eat">점유</div><div class="g eat">점유</div><div class="g ok">랙</div>
+      <div class="rh">Lv2</div>
+      <div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div>
+      <div class="rh">Lv1 ↓</div>
+      <div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div>
+    </div>
+  </div>
+  <div class="cols">
+    <div>
+      <div class="rail-title">Lv1·Lv2 주행</div>
+      <p>아래 레벨은 점유되지 않았으므로 B9·B10이 정상입니다. St1 티칭점만 사이에 끼어 있습니다.</p>
+      <div class="rail">
+        <div class="rail-track" style="min-width:440px">
+          <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">…B8</div></div>
+          <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B9</div></div>
+          <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St1</span></div></div>
+          <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B10</div></div>
+          <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B11…</div></div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <div class="rail-title">Lv3(끝 레벨) 주행</div>
+      <p>B9·B10은 점유되어 스킵하고, St1 티칭점에는 설 수 있습니다.</p>
+      <div class="rail">
+        <div class="rail-track" style="min-width:440px">
+          <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">…B8</div></div>
+          <div class="node st"><div class="dot" style="background:var(--st)"></div><div class="lbl"><span class="tag tag-st">St1</span></div></div>
+          <div class="node pro"><div class="dot" style="background:var(--pro)"></div><div class="lbl">B9·B10<br>스킵</div></div>
+          <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B11…</div></div>
+        </div>
+      </div>
     </div>
   </div>
   <div class="cols" style="margin-top:12px">
@@ -813,7 +1379,7 @@
       <h4>승강 @St1 Trav</h4>
       <div class="label-up">↑</div>
       <div class="shaft-stack">
-        <div class="slot st">St1 · 5000</div>
+        <div class="slot st">St1 티칭 · 5000 (Lv3 높이대)</div>
         <div class="slot lv">Lv2 · 3000</div>
         <div class="slot lv">Lv1 · 1000</div>
       </div>
@@ -827,25 +1393,26 @@
         <div class="slot lv">Lv2</div>
         <div class="slot lv">Lv1</div>
       </div>
-      <div class="label-down">↓ · St1 없음</div>
+      <div class="label-down">↓ · 이 열에는 St1이 없습니다</div>
     </div>
   </div>
 </div>
 
-<!-- S10 요약표 -->
+<!-- 요약표 -->
 <div class="card">
-  <div class="sim-id">요약</div>
+  <div class="sim-id">시나리오 요약</div>
+  <p>표시·정위치는 티칭점(InPos) 기준이고, 수동 스킵은 점유·금지 칸 기준입니다. 둘은 서로 다른 개념입니다.</p>
   <table class="simple">
-    <tr><th>시나리오</th><th>표시</th><th>정위치</th><th>자동/반자동</th><th>수동</th></tr>
-    <tr><td>S1 원본</td><td>St / 랙 Bay+Lv</td><td>○</td><td>티칭점 목표</td><td>비간섭 승강·전체 Bay</td></tr>
-    <tr><td>S2 끼움 Lv1</td><td>동일</td><td>○</td><td>○</td><td>레벨별 스킵</td></tr>
-    <tr><td>S3 높이만</td><td>동일</td><td>○</td><td>○</td><td>Bay 유지</td></tr>
-    <tr><td>S4 복층 St</td><td>St별 인식</td><td>○</td><td>St_No별</td><td>승강 St→St</td></tr>
-    <tr><td>S5 St3 랙 사이</td><td>동일</td><td>○</td><td>○</td><td>Lv2 B14·15 스킵</td></tr>
-    <tr><td>S6 금지</td><td>동일</td><td>○</td><td>금지칸 제외</td><td>해당 Lv 스킵</td></tr>
-    <tr><td>S7 Bay2만</td><td>동일</td><td>○</td><td>○</td><td>Lv1 B2 스킵</td></tr>
-    <tr><td>S8 랙 뒤</td><td>동일</td><td>○</td><td>○</td><td>St1→St3</td></tr>
-    <tr><td>S9 위층 끼움</td><td>동일</td><td>○</td><td>○</td><td>열별 승강</td></tr>
+    <tr><th>시나리오</th><th>점유·금지</th><th>수동에서 달라지는 점</th></tr>
+    <tr><td>S1 원본 비간섭</td><td>없음</td><td>전 Bay · 독립 St 승강</td></tr>
+    <tr><td>S2 Bay3~4 · Lv1</td><td>Lv1 B3·B4</td><td>Lv1만 스킵 · Lv2는 티칭점만 끼움</td></tr>
+    <tr><td>S3 높이만 4000</td><td>없음</td><td>주행은 S1과 동일 · 승강 높이만 변경</td></tr>
+    <tr><td>S4 복층 St 같은 Trav</td><td>없음</td><td>승강 St1→St3</td></tr>
+    <tr><td>S5 Bay14~15 · Lv2</td><td>Lv2 B14·B15</td><td>Lv2만 스킵 · Lv1은 티칭점만 끼움</td></tr>
+    <tr><td>S6 금지 B7×Lv2</td><td>금지 1칸</td><td>Lv2에서 B7만 스킵</td></tr>
+    <tr><td>S7 Bay2 · Lv1</td><td>Lv1 B2만</td><td>Lv1에서 B2 스킵</td></tr>
+    <tr><td>S8 랙 뒤 St1</td><td>겹치면 끝 Bay</td><td>마지막 Bay 바깥 연장과 겹침 여부</td></tr>
+    <tr><td>S9 Bay9~10 · Lv3</td><td>끝 레벨 B9·B10</td><td>Lv3만 스킵 · 아래 레벨은 티칭점만 끼움</td></tr>
   </table>
 </div>
 
