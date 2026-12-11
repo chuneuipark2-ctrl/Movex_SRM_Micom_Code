@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RackSetting — 배열·수동·티칭 결론 (쉬운 설명)</title>
+<title>RackSetting — 배열·수동·티칭 설명</title>
 <style>
   :root {
     --bg: #f6f4ef; --card: #fff; --ink: #1c1c1c; --muted: #5a5a5a; --line: #d8d2c6;
@@ -87,71 +87,62 @@
 <body>
 <div class="wrap">
 
-<h1>RackSetting — 배열·수동·티칭 결론</h1>
+<h1>RackSetting — 배열·수동·티칭</h1>
 <p class="lead">
-  이 채팅에서 맞춘 공통 로직 설명서. 어려운 말 없이, <strong>경우 수</strong>와 <strong>그림</strong> 위주.<br>
-  레벨 그림은 항상 <strong>아래 = 1레벨</strong>, <strong>위 = 끝 레벨</strong>. · 2026-12-11
+  공통 로직 요약. <strong>경우 수</strong>와 <strong>그림</strong> 위주.<br>
+  레벨 그림: <strong>아래 = 1레벨</strong>, <strong>위 = 끝 레벨</strong>. · 2026-12-11
 </p>
 
 <ul class="toc card">
-  <li><a href="#sec-cell">0′. 칸 경계 = 티칭점 사이 중점 (중요)</a></li>
-  <li><a href="#sec0">0. 데모 라인 숫자 (사진 좌·우 Bay)</a></li>
-  <li><a href="#sec1">1. 오름차순 배열 뼈대</a></li>
-  <li><a href="#sec2">2. 주행 수동 경우 A~E</a></li>
-  <li><a href="#sec3">3. 승강 수동 경우 F~J</a></li>
+  <li><a href="#sec-cell">0′. 칸 경계 (티칭 중점)</a></li>
+  <li><a href="#sec0">0. 데모 티칭값 (좌·우 Bay)</a></li>
+  <li><a href="#sec1">1. 오름차순 배열</a></li>
+  <li><a href="#sec2">2. 주행 수동 A~E</a></li>
+  <li><a href="#sec3">3. 승강 수동 F~J</a></li>
   <li><a href="#sec4">4. 구역 판별</a></li>
-  <li><a href="#sec-occupy">4′. St 점유 영역 — 어떻게 먹고 처리되나 (그림)</a></li>
-  <li><a href="#sec5">5~10. 화면·티칭·Debug(63/64)·금지·플래그</a></li>
-  <li><a href="#sec-sim">11. St 위치 바꿔가며 시뮬 시나리오</a></li>
+  <li><a href="#sec-occupy">4′. St 점유 영역</a></li>
+  <li><a href="#sec5">5~10. 화면·티칭·Debug·금지</a></li>
+  <li><a href="#sec-sim">11. St 배치 시나리오</a></li>
 </ul>
 
 <div class="okbox">
-  <strong>한 세트로 기억할 것</strong><br>
-  ① 랙 = 가로·세로 티칭 전부(2차원 지도). St = 서는 점 + (있으면) FROM~TO 영역.<br>
-  ② 영역 판별로 오름차순 배열을 자동 생성 (주행 / 승강).<br>
-  ③ 배열을 따라가며 <strong>지금 맥락</strong>에서 막힌 칸만 스킵 (금지·St 점유 = 베이×레벨 칸).<br>
-  ④ <strong>승강 후보</strong>는 지금 <strong>주행 열</strong>마다 다를 수 있다.<br>
-  ⑤ <strong>주행 후보</strong>는 지금 <strong>레벨</strong>마다 다를 수 있다.<br>
-  ⑥ St와 랙이 영역을 안 겹치면 → 주행·승강을 <strong>같이</strong> 봐서 St 구역 / 랙 구역을 나눈다.<br>
-  ⑦ 칸 경계는 <strong>이웃 티칭점의 한가운데</strong>. 티칭값이 곧 지도.<br>
-  ⑧ Debug 왼쪽 <strong>63=편집 St번호</strong>, <strong>64=주행+승강 FROM~TO 완료면 1</strong>.
+  <strong>요약</strong><br>
+  ① 랙 = 가로·세로 티칭(2D). St = 정위치 점 + (필요 시) FROM~TO 영역.<br>
+  ② 오름차순 배열 자동 생성 (주행 / 승강).<br>
+  ③ 지금 맥락에서 막힌 칸만 스킵 (금지·St 점유 = 베이×레벨).<br>
+  ④ 승강 후보 = 지금 주행 열마다 다를 수 있음.<br>
+  ⑤ 주행 후보 = 지금 레벨마다 다를 수 있음.<br>
+  ⑥ St↔랙 비겹침 시 주행·승강을 같이 봐 St 구역 / 랙 구역 구분.<br>
+  ⑦ 칸 경계 = 이웃 티칭점의 중점.<br>
+  ⑧ Debug 왼쪽 63 = 편집 St, 64 = Trav+Lift FROM~TO 완료 시 1.
 </div>
 
 <!-- ========== 칸 경계 설명 ========== -->
-<h2 id="sec-cell">0′. 칸 경계 = 티칭점 사이 중점 (오해 방지)</h2>
-<div class="warnbox">
-  <strong>「베이 간격」이라고 말한 것은 랙이 틀어질 때를 염려한 말이 아닙니다.</strong><br>
-  실기 코드(<code>Cell_Relation</code>)는 처음부터<br>
-  <strong>칸 경계 = 이웃한 두 베이(또는 레벨) VEXI 티칭 위치의 한가운데</strong>입니다.<br>
-  공백도 겹침도 없이 칸이 이어집니다.
+<h2 id="sec-cell">0′. 칸 경계 = 티칭점 사이 중점</h2>
+<div class="okbox">
+  칸 경계는 <strong>이웃한 두 베이(또는 레벨) 티칭 위치의 한가운데</strong>입니다 (<code>Cell_Relation</code>).<br>
+  칸은 공백·겹침 없이 이어집니다. 지도는 VEXI에 저장한 티칭값이 기준입니다.
 </div>
 <div class="card">
-  <div class="rail-title">예: Bay 티칭이 1000 / 2100 / 3100 이면</div>
+  <div class="rail-title">예: Bay 티칭 1000 / 2100 / 3100</div>
   <div class="rail">
     <div class="cell-bar">
       <div class="cell"><span class="teach">Bay1 티칭 1000</span><span>칸 ≈ …~1550</span><span class="bnd" title="중점 1550"></span></div>
       <div class="cell"><span class="teach">Bay2 티칭 2100</span><span>칸 ≈ 1550~2600</span><span class="bnd" title="중점 2600"></span></div>
       <div class="cell"><span class="teach">Bay3 티칭 3100</span><span>칸 ≈ 2600~…</span></div>
     </div>
-    <div class="arrow-row">보라색 세로선 = 티칭끼리의 <strong>중점 경계</strong> · St FROM~TO가 이 칸과 겹치면 그 베이×레벨만 “먹힘”</div>
+    <div class="arrow-row">보라색 세로선 = 중점 경계 · St FROM~TO가 겹치면 그 베이×레벨만 점유</div>
   </div>
-  <p style="margin-top:12px">
-    데모 지도의 Bay mm는 VEXI <strong>랙 설정 사진의 좌측·우측 열</strong> 그대로다 (§0 표).<br>
-    장비도 동일: <code>CellConfig_Left/Right.BayPos[]</code> · 칸 경계는 이웃 티칭 중점.<br>
-    “랙이 틀어졌다”를 보정하는 별도 로직이 아님 — <strong>티칭한 점이 곧 지도</strong>.
-  </p>
 </div>
 
 <!-- ========== 데모 지도 ========== -->
-<h2 id="sec0">0. 데모 라인 숫자 (사진 기준)</h2>
+<h2 id="sec0">0. 데모 티칭값</h2>
 <div class="okbox">
-  <strong>근거:</strong> VEXI <strong>랙 설정</strong> 화면 사진 — Bay1~16 <strong>좌측 / 우측</strong> 티칭 mm.<br>
-  이 데모에서는 좌=우가 <strong>같은 숫자</strong>로 찍혀 있음. 그래도 코드는 항상
-  <code>CellConfig_Left.BayPos</code> / <code>CellConfig_Right.BayPos</code>를
-  <strong>따로</strong> 씀 (ForkDepth − = 좌줄, + = 우줄).
+  VEXI 랙 설정 기준 Bay1~16 <strong>좌·우</strong> mm. 본 데모는 좌=우 동일 값.<br>
+  좌/우 줄은 코드상 <code>CellConfig_Left</code> / <code>CellConfig_Right</code>를 각각 사용 (ForkDepth − = 좌, + = 우).
 </div>
 <div class="card">
-  <div class="rail-title">스테이션 설정 사진</div>
+  <div class="rail-title">스테이션 설정</div>
   <table class="simple">
     <tr><th>이름</th><th>Depth</th><th>주행</th><th>승강</th><th>줄</th></tr>
     <tr><td>St1</td><td>−1200</td><td>1000</td><td>1000</td><td>좌</td></tr>
@@ -160,7 +151,7 @@
   </table>
 </div>
 <div class="card">
-  <div class="rail-title">랙 설정 사진 — Bay 좌/우 티칭 (mm) · 등간격 아님</div>
+  <div class="rail-title">Bay 좌/우 티칭 (mm)</div>
   <table class="simple">
     <tr><th>Bay</th><th>좌측</th><th>우측</th><th>←다음 Bay까지 (참고)</th><th>칸 경계(중점) 예</th></tr>
     <tr><td>1</td><td>2840</td><td>2840</td><td>1350</td><td>B1|B2 = (2840+4190)/2 = <strong>3515</strong></td></tr>
@@ -181,14 +172,9 @@
     <tr><td>16</td><td>23792</td><td>23792</td><td>—</td><td></td></tr>
   </table>
   <p style="margin:10px 0 0">
-    Bay 간격이 약 1350 / 1450 으로 <strong>들쭉날쭉</strong>한 게 정상(티칭 결과).<br>
-    칸 범위는 “평균 간격”이 아니라 <strong>바로 옆 티칭과의 중점</strong>만 씀.<br>
-    레벨 티칭 표 사진은 이 묶음에 없음 → 관측 ≈1000 / 3000 / 5000 (표 있으면 그걸로 교체).
+    Bay 간 거리는 티칭 결과에 따라 다름(약 1350~1450 mm). 칸 경계는 이웃 티칭의 <strong>중점</strong>.<br>
+    레벨 예: ≈1000 / 3000 / 5000.
   </p>
-</div>
-<div class="note">
-  예전에 PC 시뮬에서 Bay1~16을 등간격으로 채운 적은 <strong>잘못</strong>이었음.
-  사진은 이미 좌·우 Bay 기준값을 주고 있음 → 그걸 쓴다.
 </div>
 
 <!-- ========== 배열 뼈대 ========== -->
@@ -377,8 +363,8 @@
 </table>
 
 <!-- ========== 점유 영역 ========== -->
-<h2 id="sec-occupy">4′. St 점유 영역 — 어떻게 먹고 처리되나</h2>
-<p>핵심: Debug에 넣는 FROM~TO는 <strong>사각형(몸통)</strong>이고, 랙을 막는 단위는 <strong>베이×레벨 한 칸</strong>이다. 칸 경계는 티칭 중점.</p>
+<h2 id="sec-occupy">4′. St 점유 영역</h2>
+<p>Debug FROM~TO = St <strong>몸통(사각형)</strong>. 랙을 막는 단위 = <strong>베이×레벨 칸</strong> (경계 = 티칭 중점).</p>
 
 <div class="card">
   <div class="rail-title">① 입력 흐름 (숫자 → 저장 → 점유)</div>
@@ -395,12 +381,12 @@
     <span class="arr">→</span>
     <div class="box">먹힌 칸 =<br>금지처럼 스킵</div>
   </div>
-  <p class="crane">한 축만 넣으면 Valid 안 됨 → Bay를 안 먹음. 주행·승강 <strong>둘 다</strong> 필수.</p>
+  <p class="crane">주행·승강 둘 다 있어야 점유 인정. 한 축만 있으면 칸을 막지 않음.</p>
 </div>
 
 <div class="card">
-  <div class="rail-title">② 2D로 보면 (가로=Bay, 세로=Level · 아래=Lv1)</div>
-  <p>예: Trav FROM~TO가 Bay3~4 칸과 겹치고, Lift FROM~TO가 Lv1 칸과만 겹치면 → <strong>B3×Lv1, B4×Lv1만</strong> 먹힘. 위 레벨 Bay3·4는 그대로.</p>
+  <div class="rail-title">② 2D (가로=Bay, 세로=Level · 아래=Lv1)</div>
+  <p>Trav가 Bay3~4와 겹치고 Lift가 Lv1만 겹치면 → <strong>B3×Lv1, B4×Lv1</strong>만 점유. 위 레벨은 유지.</p>
   <div style="overflow-x:auto;margin:12px 0">
     <div class="grid2d">
       <div class="hd"></div>
@@ -410,53 +396,53 @@
       <div class="rh">Lv2</div>
       <div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div><div class="g ok">랙</div>
       <div class="rh">Lv1 ↓</div>
-      <div class="g ok">랙</div><div class="g ok">랙</div><div class="g eat">St<br>먹힘</div><div class="g eat">St<br>먹힘</div><div class="g ok">랙</div><div class="g ok">랙</div>
+      <div class="g ok">랙</div><div class="g ok">랙</div><div class="g eat">St<br>점유</div><div class="g eat">St<br>점유</div><div class="g ok">랙</div><div class="g ok">랙</div>
     </div>
   </div>
-  <div class="arrow-row">주황 = 점유(수동 StepBay가 그 레벨에서 스킵) · 초록 = 정상 랙 칸</div>
+  <div class="arrow-row">주황 = 점유(해당 레벨 주행 시 스킵) · 초록 = 정상 랙</div>
 </div>
 
 <div class="cols">
   <div class="card">
     <div class="rail-title">③ 비간섭 (데모 St1)</div>
-    <p>St 몸통이 Bay1 칸보다 <strong>앞 공중</strong> → 어떤 Bay×Lv도 안 겹침 → 점유 0칸.</p>
+    <p>St 몸통이 Bay1보다 앞(공중) → 칸과 미겹침 → 점유 없음.</p>
     <div class="rail">
       <div class="cell-bar" style="min-width:360px">
         <div class="cell eaten"><span class="teach">St 몸통</span><span>900~1050</span></div>
         <div class="cell"><span class="teach">Bay1</span><span>칸 ~3515부터</span></div>
         <div class="cell"><span class="teach">Bay2…</span></div>
       </div>
-      <div class="arrow-row">겹침 없음 → Debug 안 넣어도 Bay 안 막힘</div>
+      <div class="arrow-row">겹침 없음 → 점유 입력 없이도 Bay 유지</div>
     </div>
   </div>
   <div class="card">
     <div class="rail-title">④ 침범 (랙 안 St)</div>
-    <p>몸통이 칸 중점 경계를 가로지르면 그 칸만 먹음.</p>
+    <p>몸통이 중점 경계를 가로지르면 해당 칸만 점유.</p>
     <div class="rail">
       <div class="cell-bar" style="min-width:360px">
         <div class="cell"><span class="teach">B2</span></div>
-        <div class="cell eaten"><span class="teach">B3 먹힘</span><span class="bnd"></span></div>
-        <div class="cell eaten"><span class="teach">B4 먹힘</span></div>
+        <div class="cell eaten"><span class="teach">B3 점유</span><span class="bnd"></span></div>
+        <div class="cell eaten"><span class="teach">B4 점유</span></div>
         <div class="cell"><span class="teach">B5</span></div>
       </div>
-      <div class="arrow-row">딱 경계에만 닿으면(관계=2) 침범 아님 · 경고 로그만</div>
+      <div class="arrow-row">경계에만 닿으면 침범으로 보지 않음</div>
     </div>
   </div>
 </div>
 
 <div class="card">
-  <div class="rail-title">⑤ 점유된 뒤 어디에 쓰이나</div>
+  <div class="rail-title">⑤ 적용처</div>
   <table class="simple">
-    <tr><th>쓰는 곳</th><th>동작</th></tr>
-    <tr><td>수동 주행 <code>StepBay</code></td><td>지금 <strong>레벨</strong>에서 먹힌 Bay만 스킵 · St 티칭점은 후보로 남음</td></tr>
-    <tr><td>수동 승강 <code>StepLevel</code></td><td>지금 <strong>Trav 열</strong>에서 먹힌 Level 스킵 · 같은 Trav St는 후보</td></tr>
-    <tr><td>금지 검사</td><td>점유 칸 = 금지칸처럼 (스테이션 셀 판정)</td></tr>
-    <tr><td>Locate / 표시</td><td>점유와 별개. St 인식은 InPos±tol (또는 FORCE면 FROM~TO 안)</td></tr>
+    <tr><th>기능</th><th>동작</th></tr>
+    <tr><td>수동 주행</td><td>현재 레벨에서 점유 Bay 스킵 · St 점은 후보 유지</td></tr>
+    <tr><td>수동 승강</td><td>현재 Trav 열에서 점유 Level 스킵 · 같은 Trav St는 후보</td></tr>
+    <tr><td>금지 검사</td><td>점유 칸을 금지와 동일하게 처리</td></tr>
+    <tr><td>위치 표시</td><td>점유와 별개 · St는 InPos±tol로 인식</td></tr>
   </table>
 </div>
 
 <div class="note">
-  <strong>금지랙 vs 점유</strong> — 금지는 VEXI가 “이 칸 쓰지 마”. 점유는 St 몸통이 덮은 칸. 둘 다 <code>Is_Prohibited</code>에서 막히지만, St 흉내를 금지만으로 내지 말 것.
+  <strong>금지 vs 점유</strong> — 금지는 운영상 제외 칸. 점유는 St 몸통이 덮은 칸. St 영역을 금지만으로 대체하지 않음.
 </div>
 
 <!-- ========== 화면~한눈에 ========== -->
@@ -477,7 +463,7 @@
   </table>
 </div>
 
-<h2>7. Debug로 스테이션 “몸통(FROM~TO)” — 꼼꼼히</h2>
+<h2>7. Debug — 스테이션 몸통 (FROM~TO)</h2>
 <div class="note">
   랙 칸과 <strong>겹칠 때</strong> 넣는다. 안 겹치면(데모 St1 vs Bay1) 안 넣어도 Bay를 안 먹는다.<br>
   주행·승강 <strong>둘 다</strong> 넣어야 점유로 인정. 칸과의 겹침 판정은 <strong>티칭 중점 경계</strong> 기준.
@@ -500,8 +486,8 @@
 </div>
 
 <div class="card">
-  <div class="rail-title">왼쪽 상태칸 (MCU → VEXI) · 2026-12-11</div>
-  <p>한글 “미입력”은 칸에 못 쓰고, <strong>숫자</strong>로 본다. (<code>Set_TestStatus</code>)</p>
+  <div class="rail-title">왼쪽 상태칸 (MCU → VEXI)</div>
+  <p>상태값은 <strong>숫자</strong>로 표시됩니다.</p>
   <div class="dbg-panel">
     <div class="pane">
       <div class="t">DEBUG_STR_63 · Sdim St</div>
@@ -522,23 +508,22 @@
     <tr><td><code>1002</code>로 전환</td><td>2</td><td>St2 기준으로 다시 0/1</td></tr>
     <tr><td>5번=2 점유삭제</td><td>(유지)</td><td>0</td></tr>
   </table>
-  <p class="crane"><code>TITLE_TEST.INI</code>에서 63·64 이름을 “Sdim St” / “Sdim Done”으로 바꿔 두면 보기 쉬움.</p>
+  <p class="crane">표시 이름은 VEXI <code>TITLE_TEST.INI</code>의 63·64번 항목으로 지정.</p>
 </div>
 
-<h2>8. 금지랙은 언제?</h2>
+<h2>8. 금지랙</h2>
 <div class="card">
-  <p><strong>쓸 때:</strong> 파손·공사·운영상 “이 칸 쓰지 마” (행·베이·레벨 칸).</p>
-  <p><strong>말 때:</strong> St 앞 공중을 금지로 막지 말 것 · St가 랙을 덮으면 Debug 점유 · 금지만으로 St 흉내 비추천.</p>
+  <p><strong>사용:</strong> 파손·공사·운영상 해당 행·베이·레벨 칸을 쓰지 않을 때.</p>
+  <p><strong>비권장:</strong> St 앞 공중을 금지로 막기 · St 점유를 금지만으로 대체.</p>
 </div>
 
-<h2>9. 테스트 스위치 (지금은 ON)</h2>
-<div class="warnbox">
-  <code>TEST_PCE_RACKSETTING = 1</code> — RackSetting 경로<br>
-  <code>TEST_PCE_STATION_SDIM_FORCE = 1</code> — St1~3 FROM/TO 코드 강제 주입<br>
-  <strong>현장 나가기 전 FORCE는 0.</strong>
+<h2>9. 빌드 스위치 (참고)</h2>
+<div class="note">
+  <code>TEST_PCE_RACKSETTING</code> — RackSetting 공용 경로<br>
+  <code>TEST_PCE_STATION_SDIM_FORCE</code> — 시험용 St FROM/TO 강제 (현장 배포 시 끔)
 </div>
 
-<h2>10. 수동 기대 — 한눈에</h2>
+<h2>10. 수동 기대</h2>
 <table class="simple">
   <tr><th>조작</th><th>기대</th></tr>
   <tr><td>St1 · 저속 주행 전진</td><td>그 레벨 기준 다음 점 (먹힌 베이 스킵 · St 통과 가능)</td></tr>
@@ -549,16 +534,15 @@
 </table>
 
 <!-- ========== 시뮬 시나리오 전부 ========== -->
-<h2 id="sec-sim">11. St 위치 바꿔가며 시뮬 시나리오 (전부 그림)</h2>
+<h2 id="sec-sim">11. St 배치 시나리오</h2>
 <p>
-  데모 <strong>Bay/Level 티칭은 고정</strong>, St(및 Sdim·금지)만 옮긴 데스크 검증.<br>
-  공통 결과: St 서서 → 표시 <code>St=N / Bay·Lv=0</code> · InPos OK · 오토·반자동은 그 St 티칭점으로 목표 · 수동은 아래 체인.
+  데모 Bay/Level 고정, St(점유·금지)만 바꾼 경우.<br>
+  St 정위치 → 표시 <code>St=N</code>(Bay/Lv=0) · 목표는 해당 St/Bay 티칭 · 수동은 아래 후보 체인.
 </p>
-<div class="okbox">모드 공통: <span class="badge-ok">표시 OK · 정위치 OK · 오토/반자동/수동 목표 생성 OK</span> (티칭·Sdim만 맞으면)</div>
 
 <!-- S1 -->
 <div class="card">
-  <div class="sim-id">시뮬 S1 · 사진 원본 (비간섭)</div>
+  <div class="sim-id">S1 · 데모 원본 (비간섭)</div>
   <p>St1 Trav1000 / Lift1000 · Sdim이 Bay1 앞 공중 · St3 Trav25200</p>
   <div class="rail">
     <div class="rail-title">주행 (Lv1 = Lv2 동일)</div>
@@ -596,8 +580,8 @@
 
 <!-- S2 -->
 <div class="card">
-  <div class="sim-id">시뮬 S2 · St1을 Bay3~4 · Lv1에 끼움</div>
-  <p>사진 Bay3=5638 · Bay4=6990 → 중점≈6314. St1 Trav를 그 사이(예:5850)·Sdim이 Lv1에서 B3·B4 칸과 겹침</p>
+  <div class="sim-id">S2 · St1을 Bay3~4 · Lv1에 끼움</div>
+  <p>Bay3=5638 · Bay4=6990 · 중점≈6314. St1 Trav를 그 사이, Lv1에서 B3·B4 점유</p>
   <div class="cols">
     <div>
       <div class="rail-title">Lv1 주행</div>
@@ -613,7 +597,7 @@
       </div>
     </div>
     <div>
-      <div class="rail-title">Lv2 주행 (안 먹힘)</div>
+      <div class="rail-title">Lv2 주행 (미점유)</div>
       <div class="rail">
         <div class="rail-track" style="min-width:480px">
           <div class="node bay"><div class="dot" style="background:var(--bay)"></div><div class="lbl">B1</div></div>
@@ -640,7 +624,7 @@
 
 <!-- S3 -->
 <div class="card">
-  <div class="sim-id">시뮬 S3 · St1은 랙 앞 공중 · Lift만 4000</div>
+  <div class="sim-id">S3 · St1은 랙 앞 공중 · Lift만 4000</div>
   <p>Trav/Sdim은 S1과 같고 높이만 변경 → Bay 줄은 S1과 동일, 승강만 St@4000</p>
   <div class="cols">
     <div class="rail">
@@ -665,7 +649,7 @@
 
 <!-- S4 -->
 <div class="card">
-  <div class="sim-id">시뮬 S4 · 같은 Trav에 St1(아래) + St3(위)</div>
+  <div class="sim-id">S4 · 같은 Trav에 St1(아래) + St3(위)</div>
   <p>둘 다 Trav=1000 · St1 Lift1000 / St3 Lift4000 · 랙 점유 없음</p>
   <div class="cols">
     <div class="shaft">
@@ -694,8 +678,8 @@
 
 <!-- S5 -->
 <div class="card">
-  <div class="sim-id">시뮬 S5 · St3를 Bay14~15 사이 · Lv2</div>
-  <p>사진 Bay14=20993 · Bay15=22434 → 중점≈21713. St3 Trav를 그 사이·Lift3000 · Sdim이 Lv2에서 B14·B15 칸과 겹침</p>
+  <div class="sim-id">S5 · St3를 Bay14~15 사이 · Lv2</div>
+  <p>Bay14=20993 · Bay15=22434 · 중점≈21713. St3를 그 사이·Lift3000 · Lv2에서 B14·B15 점유</p>
   <div class="cols">
     <div>
       <div class="rail-title">Lv1 주행</div>
@@ -727,8 +711,8 @@
 
 <!-- S6 -->
 <div class="card">
-  <div class="sim-id">시뮬 S6 · 금지랙 Bay7 × Lv2만</div>
-  <p>St는 사진 원본. 금지만 추가.</p>
+  <div class="sim-id">S6 · 금지랙 Bay7 × Lv2만</div>
+  <p>St는 데모 원본. 금지만 추가.</p>
   <div class="cols">
     <div>
       <div class="rail-title">Lv1 — Bay7 정상</div>
@@ -756,8 +740,8 @@
 
 <!-- S7 -->
 <div class="card">
-  <div class="sim-id">시뮬 S7 · St1 Sdim이 Bay2 × Lv1만</div>
-  <p>사진 Bay2=4190 · 칸≈3515~4914. St1 Trav≈4190 근처 · Lv1에서 B2 칸만 점유</p>
+  <div class="sim-id">S7 · St1 Sdim이 Bay2 × Lv1만</div>
+  <p>Bay2=4190 · 칸≈3515~4914. St1 Trav≈4190 · Lv1에서 B2만 점유</p>
   <div class="cols">
     <div>
       <div class="rail-title">Lv1</div>
@@ -798,7 +782,7 @@
 
 <!-- S8 -->
 <div class="card">
-  <div class="sim-id">시뮬 S8 · St1을 랙 뒤 (Trav≈24380)</div>
+  <div class="sim-id">S8 · St1을 랙 뒤 (Trav≈24380)</div>
   <p>Bay16 뒤쪽. St3(25200) 바로 앞. Bay16 칸(중점~바깥)과 Sdim이 겹치면 그 레벨에서 B16 스킵 가능.</p>
   <div class="rail">
     <div class="rail-track" style="min-width:520px">
@@ -813,8 +797,8 @@
 
 <!-- S9 -->
 <div class="card">
-  <div class="sim-id">시뮬 S9 · St1을 Bay9~10 사이 · Lv3</div>
-  <p>사진 Bay9=14037 · Bay10=15396 → 중점≈14716. Trav를 그 사이·Lift5000 · 위층에 St 끼어듦</p>
+  <div class="sim-id">S9 · St1을 Bay9~10 사이 · Lv3</div>
+  <p>Bay9=14037 · Bay10=15396 · 중점≈14716. Trav를 그 사이·Lift5000</p>
   <div class="rail">
     <div class="rail-title">주행 (해당 레벨에서 먹힌 Bay만 스킵)</div>
     <div class="rail-track" style="min-width:480px">
@@ -850,26 +834,24 @@
 
 <!-- S10 요약표 -->
 <div class="card">
-  <div class="sim-id">시뮬 요약 — 표시 · 정위치 · 세 모드</div>
+  <div class="sim-id">요약</div>
   <table class="simple">
-    <tr><th>시나리오</th><th>수동 표시</th><th>정위치</th><th>오토/반자동</th><th>수동 스텝</th></tr>
-    <tr><td>S1 원본</td><td>St면 St만 / 랙면 Bay+Lv</td><td>OK</td><td>티칭점 목표 OK</td><td>비간섭 승강·전체 Bay</td></tr>
-    <tr><td>S2 끼움 Lv1</td><td>동일 규칙</td><td>OK</td><td>OK</td><td>Lv마다 스킵 다름</td></tr>
-    <tr><td>S3 높이만</td><td>동일</td><td>OK</td><td>OK</td><td>Bay 불변 · St 높이만</td></tr>
-    <tr><td>S4 복층 St</td><td>각자 St 인식</td><td>OK</td><td>각자 St_No</td><td>승강 St→St</td></tr>
-    <tr><td>S5 St3 랙 사이</td><td>동일</td><td>OK</td><td>OK</td><td>Lv2에서 B14·15 스킵</td></tr>
-    <tr><td>S6 금지</td><td>동일</td><td>OK</td><td>금지칸 비목표</td><td>그 Lv만 스킵</td></tr>
-    <tr><td>S7 Bay2만</td><td>동일</td><td>OK</td><td>OK</td><td>Lv1만 B2 스킵</td></tr>
-    <tr><td>S8 랙 뒤</td><td>동일</td><td>OK</td><td>OK</td><td>St1→St3 연속</td></tr>
-    <tr><td>S9 위층 끼움</td><td>동일</td><td>OK</td><td>OK</td><td>열마다 승강 줄 다름</td></tr>
+    <tr><th>시나리오</th><th>표시</th><th>정위치</th><th>자동/반자동</th><th>수동</th></tr>
+    <tr><td>S1 원본</td><td>St / 랙 Bay+Lv</td><td>○</td><td>티칭점 목표</td><td>비간섭 승강·전체 Bay</td></tr>
+    <tr><td>S2 끼움 Lv1</td><td>동일</td><td>○</td><td>○</td><td>레벨별 스킵</td></tr>
+    <tr><td>S3 높이만</td><td>동일</td><td>○</td><td>○</td><td>Bay 유지</td></tr>
+    <tr><td>S4 복층 St</td><td>St별 인식</td><td>○</td><td>St_No별</td><td>승강 St→St</td></tr>
+    <tr><td>S5 St3 랙 사이</td><td>동일</td><td>○</td><td>○</td><td>Lv2 B14·15 스킵</td></tr>
+    <tr><td>S6 금지</td><td>동일</td><td>○</td><td>금지칸 제외</td><td>해당 Lv 스킵</td></tr>
+    <tr><td>S7 Bay2만</td><td>동일</td><td>○</td><td>○</td><td>Lv1 B2 스킵</td></tr>
+    <tr><td>S8 랙 뒤</td><td>동일</td><td>○</td><td>○</td><td>St1→St3</td></tr>
+    <tr><td>S9 위층 끼움</td><td>동일</td><td>○</td><td>○</td><td>열별 승강</td></tr>
   </table>
 </div>
 
 <footer>
-  파일: <code>docs/manual/racksetting_guide/RackSetting_채팅결론_배열과티칭.html</code><br>
-  브라우저로 열기 · 인쇄 → PDF 가능. · 갱신 2026-12-11<br>
-  레벨 그림: <strong>아래 = 1레벨</strong>, <strong>위 = 끝 레벨</strong>.<br>
-  칸 경계: <strong>이웃 티칭점의 중점</strong>. · Debug 왼쪽 <strong>63=St번호 · 64=점유완료 0/1</strong>.
+  RackSetting 설명 · 2026-12-11<br>
+  레벨: 아래=1 · 위=끝 · 칸 경계: 티칭 중점 · Debug 63=St · 64=점유완료
 </footer>
 
 </div>
