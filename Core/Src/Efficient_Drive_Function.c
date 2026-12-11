@@ -153,6 +153,9 @@ INT08U Efficient_Drive_Function(INT08U Effi_Drive_Flag,
 	INT08U nLift_Control_Error;
 	INT08U nRet = EFFI_RET_IDLE;
 
+	INT08U Simultaneous_Arrival_Flag = 0; //목적지가 현재위치보다 하강을 해야하는 경우 중에서 Trav Lead더라도 하강을 동시에 시작해서 캐리지가 빠르게 아래로 내려가게함, 그런 상태를 만들거나 안만드는 플래그
+	                                      //0이면 Trav Lead 더라도 동시도착, 1이면 하강할때는 캐리지 바로 하강
+
     /* Vendor별 제어워드 / 속도지령 - Start 할 때마다 다시 갱신*/
 
 	ControlWord_A_t nControlWord;
@@ -244,12 +247,15 @@ INT08U Efficient_Drive_Function(INT08U Effi_Drive_Flag,
 		s_Plan.Lift_Start_Pos = Get_Inverter_CurPosition(INV_HOIST);
 
 		s_Plan.Travel_Distance0 = s_Plan.Travel_Target - s_Plan.Travel_Start_Pos;
+
 		if(s_Plan.Travel_Distance0 < 0)
 		{
 			s_Plan.Travel_Distance0 = -s_Plan.Travel_Distance0; //음의 거리값 반전
 		}
+		// 후진을 할때는 동시도착 Lift Lead더라도 늦게 출발하는걸 허용 하지만, 승강의 경우 Travel Lead 하더라도 캐리지가 높은위치에 떠있다가 동시 도착하는 것은 부당하다 보여짐, 안전상의 이유
+
 		s_Plan.Lift_Distance0 = s_Plan.Lift_Target - s_Plan.Lift_Start_Pos;
-    	if(s_Plan.Lift_Distance0 < 0)
+		if(s_Plan.Lift_Distance0 < 0)
 		{
     		s_Plan.Lift_Distance0 = -s_Plan.Lift_Distance0; //음의 거리값 반전
 	    }
@@ -404,14 +410,31 @@ INT08U Efficient_Drive_Function(INT08U Effi_Drive_Flag,
     		s_Plan.Slave_Axis = INV_HOIST;
     	}
     	// 시나리오 4: 주행시간이 승강시간보다 크고 그 값이 50msec 초과일때
-    	else if((s_Plan.t_Travel_ms > s_Plan.t_Lift_ms) && (s_Plan.t_Travel_ms - s_Plan.t_Lift_ms) > (INT32U)EFFI_EQUAL_TIME_EPS_MS)
+    	//           2개의 상태로 분기 승강을 할때는 동시도착하나, 하강을 할때는 동시 출발 조건으로 2원화 할수 있게 별도 플래그 규정
+    	//           Simultaneous_Arrival_Flag 0이면 동시 도착 1이면 동시출발
+    	else if((s_Plan.t_Travel_ms > s_Plan.t_Lift_ms) && (s_Plan.t_Travel_ms - s_Plan.t_Lift_ms) > (INT32U)EFFI_EQUAL_TIME_EPS_MS && (Simultaneous_Arrival_Flag == 0))
     	{
     		s_Plan.Scenario = SCENARIO_TRAV_LEAD; //주행이 먼저 출발, 승강이 나중에 출발
     		s_Plan.Lead_Axis = INV_TRAVEL;
     		s_Plan.Slave_Axis = INV_HOIST;
-    		s_Plan.t_Slave_ms = s_Plan.t_Lift_ms; //승강 지연시각
-    		s_Plan.Slave_Delay_ms = (INT32S)s_Plan.t_Travel_ms - (INT32S)s_Plan.t_Lift_ms;
+    		s_Plan.t_Slave_ms = s_Plan.t_Lift_ms; //슬레이브 축에 목적지까지 도착하기 위해 남은시간
+    		s_Plan.Slave_Delay_ms = (INT32S)s_Plan.t_Travel_ms - (INT32S)s_Plan.t_Lift_ms; // 승강이 해제되야 되는 딜레이시간 = 주행축의 도착 목저지 까지 남은 시간 - 승강 도착지까지 남은시간
     	}
+    	else if((s_Plan.t_Travel_ms > s_Plan.t_Lift_ms) && (s_Plan.t_Travel_ms - s_Plan.t_Lift_ms) > (INT32U)EFFI_EQUAL_TIME_EPS_MS && (Simultaneous_Arrival_Flag == 1))
+    	{
+    		s_Plan.Scenario = SCENARIO_TRAV_LEAD;
+    		s_Plan.Lead_Axis = INV_TRAVEL;
+    		s_Plan.Slave_Axis = INV_HOIST;
+    		s_Plan.t_Slave_ms = s_Plan.t_Lift_ms; //슬레이브 축에 목적지까지 도착하기 위해 남은시간
+            if(s_Plan.Lift_Target - s_Plan.Lift_Start_Pos <= 0) //하강을 하는경우는 거의 동시출발
+            {
+            s_Plan.Slave_Delay_ms = 0;
+            }
+            else // 승강을 하는경우는 동시도착
+            {
+    		s_Plan.Slave_Delay_ms = (INT32S)s_Plan.t_Travel_ms - (INT32S)s_Plan.t_Lift_ms; // 승강이 해제되야 되는 딜레이시간 = 주행축의 도착 목저지 까지 남은 시간 - 승강 도착지까지 남은시간
+            }
+       }
     	// 시나리오 5: 승강시간이 주행시간보다 크고 그 값이 50msec 초과일때
     	else if((s_Plan.t_Lift_ms > s_Plan.t_Travel_ms) && (s_Plan.t_Lift_ms - s_Plan.t_Travel_ms) > (INT32U)EFFI_EQUAL_TIME_EPS_MS)
     	{
@@ -436,11 +459,11 @@ INT08U Efficient_Drive_Function(INT08U Effi_Drive_Flag,
 
     		if(s_Plan.t_Travel_ms < s_Plan.t_Lift_ms)
     		{
-    			s_Plan.t_Slave_ms = s_Plan.t_Travel_ms;
+    			s_Plan.t_Slave_ms = s_Plan.t_Travel_ms; //승강 도착시간이 주행보다 더크면 주행 시간을 지연시간으로 보고
     		}
     		else
     		{
-    			s_Plan.t_Slave_ms = s_Plan.t_Lift_ms;
+    			s_Plan.t_Slave_ms = s_Plan.t_Lift_ms;   // 승강 도착시간이 주행보다 작거나 같으면 승강시간을 지연시간으로 본다.
     		}
     	}
 
@@ -569,17 +592,18 @@ INT08U Efficient_Drive_Function(INT08U Effi_Drive_Flag,
 
     				// 다음상태 정의
 
-    				if((s_Plan.Scenario == SCENARIO_TRAV_LEAD)||(s_Plan.Scenario == SCENARIO_LIFT_LEAD))
-    				{
-    					SetTimer1ms(&s_Plan.Lead_Start_Timer); //Lead 시작
-    					s_State = STATE_LEAD_RUN;
-    				}
-    				else
-    				{
-    					s_State = STATE_BOTH_RUN;
-    				}
+    	if((s_Plan.Scenario == SCENARIO_TRAV_LEAD) || (s_Plan.Scenario == SCENARIO_LIFT_LEAD))
+    			{
+    				SetTimer1ms(&s_Plan.Lead_Start_Timer); //Lead 시작
+    				s_State = STATE_LEAD_RUN;
+    			}
+    	else
+    			{
+    				s_State = STATE_BOTH_RUN;
+    			}
 
-    				nRet = (s_State == STATE_DONE) ? EFFI_RET_DONE : EFFI_RET_BUSY;
+
+    	nRet = (s_State == STATE_DONE) ? EFFI_RET_DONE : EFFI_RET_BUSY;
 
 		break;
 		///====================================
